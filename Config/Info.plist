@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>FieldConfig</key>
+	<dict>
+		<key>CognitoDomain</key>
+		<string>$(COGNITO_DOMAIN)</string>
+		<key>CognitoClientId</key>
+		<string>$(COGNITO_CLIENT_ID)</string>
+		<key>CognitoRedirectScheme</key>
+		<string>$(COGNITO_REDIRECT_SCHEME)</string>
+		<key>ApiScheme</key>
+		<string>$(FIELD_API_SCHEME)</string>
+		<key>ApiHost</key>
+		<string>$(FIELD_API_HOST)</string>
+		<key>ListOperatorId</key>
+		<string>$(FIELD_LIST_OPERATOR_ID)</string>
+		<key>PlatformId</key>
+		<string>$(FIELD_PLATFORM_ID)</string>
+	</dict>
+</dict>
+</plist>

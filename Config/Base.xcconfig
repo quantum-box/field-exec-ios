@@ -1,0 +1,19 @@
+// 全ターゲットに効く設定。値はここには書かない。
+// Config/Config.xcconfig（git に入れない）を作ると、下の空の値を上書きする。
+// 作り方は Config/Config.example.xcconfig と README を見る。
+
+APP_BUNDLE_ID = com.example.FieldExec
+APP_DEVELOPMENT_TEAM =
+
+// サインイン（Cognito のマネージドログイン）
+COGNITO_DOMAIN =
+COGNITO_CLIENT_ID =
+COGNITO_REDIRECT_SCHEME =
+
+// TACHYON Field の API
+FIELD_API_SCHEME = https
+FIELD_API_HOST =
+FIELD_LIST_OPERATOR_ID =
+FIELD_PLATFORM_ID =
+
+#include? "Config.xcconfig"

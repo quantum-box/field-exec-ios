@@ -1,0 +1,26 @@
+// この見本を Config/Config.xcconfig という名前で写して、値を入れる。
+//   cp Config/Config.example.xcconfig Config/Config.xcconfig
+// Config/Config.xcconfig は .gitignore に入っているので、git には入らない。
+// 値は社内で受け取る。ここ（見本）には書かない。
+//
+// xcconfig では「//」から後ろがコメントになるため、URL は「https://」を付けずに
+// ホスト名だけを書く（例: auth.example.com）。
+
+// アプリの ID と、署名に使う Apple Developer のチーム ID
+APP_BUNDLE_ID = com.example.FieldExec
+APP_DEVELOPMENT_TEAM =
+
+// Cognito のマネージドログインのドメイン（ホスト名だけ）
+COGNITO_DOMAIN =
+// Cognito のアプリクライアント ID（シークレットのない公開クライアント）
+COGNITO_CLIENT_ID =
+// サインイン後に戻ってくる URL のスキーム。<スキーム>://auth/callback が
+// Cognito のアプリクライアントに登録されている必要がある
+COGNITO_REDIRECT_SCHEME =
+
+// TACHYON Field の API（ホスト名だけ。手元の API を使うときは FIELD_API_SCHEME = http）
+FIELD_API_SCHEME = https
+FIELD_API_HOST =
+// 会社の一覧を読むときに付けるテナント ID
+FIELD_LIST_OPERATOR_ID =
+FIELD_PLATFORM_ID =

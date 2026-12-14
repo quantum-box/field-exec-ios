@@ -1,0 +1,9 @@
+# 秘密の設定は git に入れない
+Config/Config.xcconfig
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+.DS_Store

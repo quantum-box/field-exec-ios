@@ -52,6 +52,8 @@ final class WorkReportModel {
     private(set) var templateKey = ""
     private(set) var entry: ReportEntry?
     private(set) var saving = false
+    /// 入力している間に、ほかの人がこの日報を更新した。どちらを残すかは本人が決める。
+    private(set) var conflict = false
     var message: String?
     var failure: String?
     /// 画面の入力。変わるたびに端末へ残す。
@@ -63,6 +65,8 @@ final class WorkReportModel {
     private let drafts: ReportDraftStore
     private let user: String
     private var restoring = false
+    /// 画面の入力が、日報のどの版をもとにしているか。
+    private var formBase: Int?
 
     /// user は書きかけを分けるための目印。同じ端末を使う別の人の入力を出さない。
     init(client: FeatureClient, user: String, defaults: UserDefaults = .standard) {
@@ -116,7 +120,7 @@ final class WorkReportModel {
         guard !saving, canEdit, let entry else { return }
         message = nil
         failure = nil
-        if submit, let first = issues.first {
+        if let first = submit ? issues.first : form.unreadable(entry.template).first {
             failure = first
             return
         }
@@ -136,8 +140,12 @@ final class WorkReportModel {
         } catch FieldAPIError.unauthorized {
             client.onSessionExpired()
         } catch {
+            if error as? FieldAPIError == .http(409) {
+                failure = "ほかの人が先にこの日報を更新したので、保存していません。"
+                await reading { try await readEntry() }
+                return
+            }
             failure = switch error as? FieldAPIError {
-            case .http(409): "ほかの人がこの日報を更新しました。引っぱって読み直してください。"
             case .forbidden: "この日報を出す権限がありません。管理者に確認してください。"
             case .network: "通信できませんでした。入力はこの端末に残っています。電波の良い所でもう一度押してください。"
             default: "保存できませんでした。入力はこの端末に残っています。時間をおいてもう一度押してください。"
@@ -151,7 +159,27 @@ final class WorkReportModel {
 
     private func keepDraft() {
         guard canEdit, entry != nil else { return }
-        drafts.save(.init(form: form, baseVersion: report?.version), for: draftKey)
+        drafts.save(.init(form: form, baseVersion: formBase), for: draftKey)
+    }
+
+    private var savedForm: ReportForm {
+        guard let entry, let content = report?.content else { return ReportForm() }
+        return ReportForm(template: entry.template, content: content)
+    }
+
+    /// 自分の入力をやめて、保存されている内容に替える。
+    func useSaved() {
+        drafts.save(nil, for: draftKey)
+        show(savedForm, base: report?.version, conflict: false)
+        failure = nil
+    }
+
+    private func show(_ next: ReportForm, base: Int?, conflict: Bool) {
+        restoring = true
+        defer { restoring = false }
+        form = next
+        formBase = base
+        self.conflict = conflict
     }
 
     private func select(site: ReportSite, date: String, template: String) async {
@@ -163,6 +191,7 @@ final class WorkReportModel {
         entry = nil
         message = nil
         failure = nil
+        conflict = false
         load = .loading
         await reading { try await readEntry() }
     }
@@ -176,13 +205,12 @@ final class WorkReportModel {
         guard wanted == draftKey else { return }
         entry = next
         templateKey = next.template.key
-        restoring = true
-        defer { restoring = false }
-        if let draft = drafts.load(draftKey), canEdit, draft.baseVersion == report?.version {
-            form = draft.form
+        if canEdit, let draft = drafts.load(draftKey), draft.form != savedForm {
+            // 版が違っても入力は消さない。どちらを残すかを画面で聞く。
+            show(draft.form, base: draft.baseVersion, conflict: draft.baseVersion != report?.version)
         } else {
-            drafts.save(nil, for: draftKey)
-            form = report?.content.map { ReportForm(template: next.template, content: $0) } ?? ReportForm()
+            if canEdit { drafts.save(nil, for: draftKey) }
+            show(savedForm, base: report?.version, conflict: false)
         }
         load = .ready
     }

@@ -198,13 +198,20 @@ struct ReportForm: Codable, Sendable, Equatable {
         return result
     }
 
+    /// 数字として読めない入力。下書きでも止める。そのまま送ると 0 や空になって消えてしまう。
+    func unreadable(_ template: ReportTemplate) -> [String] {
+        template.items
+            .filter { Self.parse(amounts[$0.id]) == .invalid }
+            .map { "\($0.label)は整数で入力してください。" }
+    }
+
     /// 提出の前に直す所。空なら提出できる。サーバーも同じ決まりで確かめる。
     func issues(_ template: ReportTemplate, attachments: Int) -> [String] {
-        var issues: [String] = []
+        var issues = unreadable(template)
         var negative = false
         for item in template.items {
             switch Self.parse(amounts[item.id]) {
-            case .invalid: issues.append("\(item.label)は整数で入力してください。")
+            case .invalid: break
             case .empty: if item.required { issues.append("\(item.label)を入力してください。") }
             case let .value(value): if value < 0 { negative = true }
             }

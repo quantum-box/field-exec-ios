@@ -42,6 +42,13 @@ private struct WorkReportForm: View {
     var body: some View {
         Form {
             target
+            if model.conflict {
+                Section {
+                    Text("ほかの人がこの日報を更新しました。いま見えているのは、あなたの入力です。このまま保存すると、あなたの入力に替わります。")
+                        .font(.subheadline)
+                    Button("更新された内容に替える") { model.useSaved() }
+                }
+            }
             if let entry = model.entry {
                 amounts(entry.template)
                 Section("メモ") {

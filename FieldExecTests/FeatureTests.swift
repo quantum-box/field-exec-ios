@@ -243,4 +243,56 @@ struct WorkReportTests {
         await cleared.start()
         #expect(cleared.form.amounts.isEmpty)
     }
+
+    private func entry(version: Int, sales: Int) -> String {
+        """
+        {"template":{"key":"daily","name":"日報","currency":"JPY","attachmentsRequired":false,
+          "items":[{"measureKey":"gross_sales","label":"売上","required":true}]},
+         "report":{"report":{"id":"r","status":"draft","version":\(version),"revisions":[],
+          "draft":{"attachments":[],"measures":{"currency":"JPY","grossSalesMinor":\(sales),"discountMinor":0,
+          "refundMinor":0,"payments":[],"taxLines":[]}}}}}
+        """
+    }
+
+    private func sharedReport() -> StubHTTP {
+        let http = StubHTTP()
+        http.bodies[WorkReportModel.path + "/sites"] = """
+        {"sites":[{"id":"s","name":"本店","currentBusinessDate":"2026-03-15","templates":[{"key":"daily","name":"日報",
+          "currency":"JPY","attachmentsRequired":false,"items":[]}]}]}
+        """
+        http.bodies[WorkReportModel.path + "/entry"] = entry(version: 1, sales: 1000)
+        return http
+    }
+
+    @Test func ほかの人が更新しても自分の入力は消さずに選ばせる() async {
+        let http = sharedReport(), defaults = defaults()
+        let model = WorkReportModel(client: client(http), user: "u", defaults: defaults)
+        await model.start()
+        model.form.amounts["gross_sales::"] = "5000"
+        http.failures[WorkReportModel.path] = .http(409)
+        http.bodies[WorkReportModel.path + "/entry"] = entry(version: 2, sales: 3000)
+        await model.save(submit: false)
+        #expect(model.conflict)
+        #expect(model.form.amounts["gross_sales::"] == "5000")
+
+        // 開き直しても、入力と確認は残る。
+        let again = WorkReportModel(client: client(http), user: "u", defaults: defaults)
+        await again.start()
+        #expect(again.conflict)
+        #expect(again.form.amounts["gross_sales::"] == "5000")
+        again.useSaved()
+        #expect(!again.conflict)
+        #expect(again.form.amounts["gross_sales::"] == "3000")
+    }
+
+    @Test func 数字として読めない入力は下書きでも送らず残す() async {
+        let http = sharedReport()
+        let model = WorkReportModel(client: client(http), user: "u", defaults: defaults())
+        await model.start()
+        model.form.amounts["gross_sales::"] = "1.5"
+        await model.save(submit: false)
+        #expect(model.failure == "売上は整数で入力してください。")
+        #expect(model.form.amounts["gross_sales::"] == "1.5")
+        #expect(!http.requests.contains { $0.method == "POST" })
+    }
 }

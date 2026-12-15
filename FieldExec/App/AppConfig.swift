@@ -90,6 +90,7 @@ struct AppConfig: Sendable, Equatable {
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "lang", value: "ja"),
         ]
         return components.url
     }

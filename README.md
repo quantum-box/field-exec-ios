@@ -97,3 +97,7 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 ## 秘密の情報について
 
 鍵・社内の URL・テナント ID・メールアドレス・実在の会社名は、このリポジトリに入れません。値は `Config/Config.xcconfig`（git に入らない）にだけ書きます。見本やテストの会社名・店名は架空のものです。
+
+## ライセンス
+
+MIT ライセンスです。くわしくは [LICENSE](LICENSE) を見てください。

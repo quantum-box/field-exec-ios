@@ -80,6 +80,22 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 - `FeatureTests`：出す画面の決まり方、打刻・シフト・予約・日報の動き
 - `SnapshotTests`：見本の数字で画面を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
 
+## TestFlight で配る
+
+main に入るたびに GitHub Actions の `testflight` がビルドして上げます（文書だけの変更を除く）。ビルド番号は実行の番号です。値と鍵は GitHub の Secrets にだけ置きます。
+
+最初に一度だけ、次をします。
+
+1. App Store Connect の「アプリ」で「新規 App」を作ります。バンドル ID は `Config/Config.xcconfig` の `APP_BUNDLE_ID` と同じものにします。
+2. App Store Connect の「ユーザとアクセス」→「統合」で、Admin のチームキーを作り、`.p8` をダウンロードします。配布用の署名を Apple に任せるので、Admin が要ります。
+3. `Config/Config.xcconfig` に値を入れ、Secrets に入れます。
+
+   ```bash
+   scripts/set-testflight-secrets.sh <AuthKey_XXXX.p8 の場所>
+   ```
+
+4. Actions の `testflight` を手で動かします。終わったら、App Store Connect の「TestFlight」で配る人を足します。
+
 ## つくり
 
 Xcode のターゲット名とフォルダ名は、最初の名前の `FieldExec` のままです。ホーム画面に出る名前は「Field」です。

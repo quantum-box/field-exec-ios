@@ -164,7 +164,8 @@ struct ReportForm: Codable, Sendable, Equatable {
         let text = half.filter { !",円¥ ".contains($0) && !$0.isWhitespace }
         if text.isEmpty { return .empty }
         // 端数や指数の入力を丸めず、整数だけを受け付ける。桁は JavaScript でも正しく扱える範囲まで。
-        guard let value = Int(text), abs(value) <= 9_007_199_254_740_991 else { return .invalid }
+        let limit = 9_007_199_254_740_991
+        guard let value = Int(text), (-limit...limit).contains(value) else { return .invalid }
         return .value(value)
     }
 

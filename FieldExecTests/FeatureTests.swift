@@ -107,6 +107,20 @@ struct TimecardTests {
         #expect(last["requestId"] != keys[0])
     }
 
+    @Test func 記録のあと読み直せなければ押し直しも同じキーで送る() async throws {
+        let http = StubHTTP()
+        http.bodies[TimecardModel.path] = #"{"items":[]}"#
+        http.bodies["/v1/erp/hrm/me/clock-in"] = "{}"
+        let model = TimecardModel(client: client(http))
+        await model.refresh()
+        http.failures[TimecardModel.path] = .network
+        await model.punch(.clockIn)
+        await model.punch(.clockIn)
+        let keys = try http.requests.filter { $0.method == "POST" }
+            .map { try JSONDecoder().decode([String: String].self, from: #require($0.body))["requestId"] }
+        #expect(keys.count == 2 && keys[0] == keys[1])
+    }
+
     @Test func スタッフと紐付いていないときは理由を出す() async {
         let model = TimecardModel(client: client(StubHTTP()))
         await model.refresh()
@@ -202,6 +216,7 @@ struct WorkReportTests {
 
     @Test func 合わない内訳と足りない入力は提出の前に止める() {
         #expect(form([:]).issues(template, attachments: 0) == ["売上を入力してください。"])
+        #expect(form([0: "-9223372036854775808"]).issues(template, attachments: 0) == ["売上は整数で入力してください。"])
         #expect(form([0: "1.5"]).issues(template, attachments: 0) == ["売上は整数で入力してください。"])
         #expect(form([0: "1000", 2: "900"]).issues(template, attachments: 0).count == 1)
         #expect(form([0: "1000", 2: "1000", 4: "0"]).issues(template, attachments: 0).isEmpty)

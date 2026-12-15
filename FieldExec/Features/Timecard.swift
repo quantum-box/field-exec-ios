@@ -157,12 +157,15 @@ final class TimecardModel {
 
     var status: TimecardStatus { TimecardStatus(history: history) }
 
-    func refresh() async {
+    /// 読めたら true。
+    @discardableResult
+    func refresh() async -> Bool {
         do {
             struct Page: Decodable { let items: [Attendance] }
             let page = try await client.get(Page.self, Self.path, [("limit", "10")])
             history = page.items
             load = .ready
+            return true
         } catch FieldAPIError.unauthorized {
             client.onSessionExpired()
         } catch {
@@ -171,6 +174,7 @@ final class TimecardModel {
             if problem != .failed || load != .ready { load = .problem(problem) }
             else { failure = problem.message }
         }
+        return false
     }
 
     /// 同じキーで送り直すとサーバーは最初の記録を返すので、返事を失って押し直しても二重にならない。
@@ -189,8 +193,8 @@ final class TimecardModel {
         keys[action] = key
         do {
             _ = try await client.send("POST", "/v1/erp/hrm/me/\(action.rawValue)", body: ["requestId": key])
-            keys[action] = nil
-            await refresh()
+            // 読み直せるまでは、同じボタンがまた押せる。そのときは同じキーで送る。
+            if await refresh() { keys[action] = nil }
             message = action.done
         } catch FieldAPIError.unauthorized {
             client.onSessionExpired()

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 社長の画面の状態：共有されたダッシュボード、選んでいるタブ、読んだ数字。
+/// ダッシュボードの画面の状態：共有されたダッシュボード、選んでいるタブ、読んだ数字。
 @MainActor
 @Observable
 final class DashboardModel {

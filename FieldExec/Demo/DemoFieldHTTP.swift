@@ -9,9 +9,13 @@ struct DemoFieldHTTP: FieldHTTP {
     /// 見る権限がない、という見本にする所。
     var forbiddenPaths: Set<String> = ["/v1/erp/ar-ap/summary"]
 
+    /// 見本の打刻と日報。押した結果が次に読んだときに出る。
+    let store = DemoStore()
+
     func send(_ request: FieldRequest) async throws -> Data {
         try await Task.sleep(for: .milliseconds(300))
         if forbiddenPaths.contains(request.path) { throw FieldAPIError.forbidden }
+        if let body = try await store.answer(request, now: Date()) { return body }
         if request.path == "/v1/storekit/orders" { return Self.orders(now: Date()) }
         guard let body = Self.bodies[request.path] else { throw FieldAPIError.http(404) }
         return Data(body.utf8)
@@ -55,9 +59,6 @@ struct DemoFieldHTTP: FieldHTTP {
           {"kind":"site","label":"空港店","mtdNetSales":null},
           {"kind":"total","label":"合計","mtdNetSales":11730000}
         ]}
-        """,
-        "/v1/erp/reservations": """
-        {"items":[],"total":18}
         """,
     ]
 }

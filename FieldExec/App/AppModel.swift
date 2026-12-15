@@ -22,6 +22,7 @@ final class AppModel {
     var signInError: String?
 
     private let sessionStore: SessionStore
+    private let demoHTTP = DemoFieldHTTP()
     private let webSignIn = WebSignIn()
     private let defaults: UserDefaults
 
@@ -34,8 +35,7 @@ final class AppModel {
 
     /// API への出入り口。見本のときは決まった JSON を返すものを使う。
     var http: FieldHTTP {
-        if isDemo { return DemoFieldHTTP() }
-        guard let baseURL = config.apiBaseURL else { return DemoFieldHTTP() }
+        guard !isDemo, let baseURL = config.apiBaseURL else { return demoHTTP }
         return LiveFieldHTTP(baseURL: baseURL, sessionStore: sessionStore)
     }
 
@@ -103,6 +103,11 @@ final class AppModel {
     }
 
     func signOut() async {
+        ReportDraftStore.clearAll(defaults)
+        await leave()
+    }
+
+    private func leave() async {
         savedTenant = nil
         email = nil
         if isDemo {
@@ -114,10 +119,10 @@ final class AppModel {
         phase = .signedOut
     }
 
-    /// サインインが切れた（更新もできなかった）。
+    /// サインインが切れた（更新もできなかった）。自分で出たわけではないので、書きかけの日報は残す。
     func sessionExpired() {
         signInError = AuthError.signedOut.errorDescription
-        Task { await signOut() }
+        Task { await leave() }
     }
 
     private var tenantKey: String { isDemo ? "FieldExec.demoTenant" : "FieldExec.selectedTenant" }

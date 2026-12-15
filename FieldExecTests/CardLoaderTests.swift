@@ -2,23 +2,6 @@ import Foundation
 import Testing
 @testable import FieldExec
 
-/// 決まった JSON を返し、読まれた所を覚えておく API。
-private final class StubHTTP: FieldHTTP, @unchecked Sendable {
-    var bodies: [String: String] = [:]
-    var failures: [String: FieldAPIError] = [:]
-    private let lock = NSLock()
-    private var _requests: [FieldRequest] = []
-
-    var requests: [FieldRequest] { lock.withLock { _requests } }
-
-    func send(_ request: FieldRequest) async throws -> Data {
-        lock.withLock { _requests.append(request) }
-        if let failure = failures[request.path] { throw failure }
-        guard let body = bodies[request.path] else { throw FieldAPIError.http(404) }
-        return Data(body.utf8)
-    }
-}
-
 private let tokyo: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!

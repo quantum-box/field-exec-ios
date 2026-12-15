@@ -41,6 +41,7 @@ struct FieldAPI: Sendable {
 
     static let tenantListPath = "/get_tenants"
     static let myDashboardsPath = "/v1/field/me/executive-dashboards"
+    static let myFeaturesPath = "/v1/field/me/mobile-app/features"
 
     /// 自分が入れる会社の一覧。
     func listTenants(listHeaders: TenantHeaders) async throws -> [Tenant] {
@@ -63,6 +64,13 @@ struct FieldAPI: Sendable {
             .filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
             .map { Tenant(id: $0.id, name: $0.name, platformId: $0.platformId?.nilIfEmpty) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// 管理者が、この人のアプリに出すと決めた画面。
+    func listMyFeatures(tenant: TenantHeaders) async throws -> [AppFeature] {
+        struct Raw: Decodable { let features: [String] }
+        let data = try await http.send(FieldRequest(path: Self.myFeaturesPath, tenant: tenant))
+        return AppFeature.known(try FieldJSON.decode(Raw.self, from: data).features)
     }
 
     /// 自分に共有されたダッシュボード。

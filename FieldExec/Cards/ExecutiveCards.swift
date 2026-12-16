@@ -1,6 +1,6 @@
 import Foundation
 
-/// 社長用ダッシュボードに置ける数字のカード。id は Web 版と同じものを使う。
+/// ダッシュボードに置ける数字のカード。id は Web 版と同じものを使う。
 enum ExecutiveCardID: String, CaseIterable, Sendable, Hashable {
     case sales
     case grossProfit = "gross-profit"

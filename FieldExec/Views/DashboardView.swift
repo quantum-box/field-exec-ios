@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 会社の数字の画面（Web 版の「社長用ダッシュボード」）。管理者が並べた数字を、縦 1 列で出す。数字は見る人の権限で読む。
+/// 会社の数字の画面（Web 版の「ダッシュボード」）。管理者が並べた数字を、縦 1 列で出す。数字は見る人の権限で読む。
 struct DashboardView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -74,7 +74,7 @@ private struct DashboardContent: View {
                     if let selected = model.selected {
                         ExecutiveCardList(cards: selected.cards, values: model.values)
                     } else {
-                        Text("あなたに共有されたダッシュボードはまだありません。管理者に「社長用ダッシュボード」を作って共有してもらってください。")
+                        Text("あなたに共有されたダッシュボードはまだありません。管理者に、作って共有してもらってください。")
                             .foregroundStyle(.secondary)
                             .padding(16)
                             .frame(maxWidth: .infinity, alignment: .leading)

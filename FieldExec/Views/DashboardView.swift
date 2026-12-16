@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 社長の画面。管理者が並べた数字を、縦 1 列で出す。数字は見る人の権限で読む。
+/// 会社の数字の画面（Web 版の「社長用ダッシュボード」）。管理者が並べた数字を、縦 1 列で出す。数字は見る人の権限で読む。
 struct DashboardView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -17,13 +17,13 @@ struct DashboardView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(model?.selected?.name ?? "社長用ダッシュボード")
+            .navigationTitle(model?.selected?.name ?? "ダッシュボード")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { accountMenu }
-            }
+            .toolbar { AccountMenu(tenant: tenant) }
         }
         .task {
+            // タブを行き来しても、読んだ数字と選んだタブを残す。
+            guard model == nil else { return }
             let model = DashboardModel(
                 http: app.http,
                 tenant: app.headers(for: tenant),
@@ -35,22 +35,6 @@ struct DashboardView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, let model else { return }
             Task { await model.refreshIfStale() }
-        }
-    }
-
-    private var accountMenu: some View {
-        Menu {
-            Section {
-                Text(tenant.name)
-                if let email = app.email { Text(email) }
-            }
-            Button("会社を切り替える", systemImage: "building.2") { app.switchTenant() }
-            Button("サインアウト", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                Task { await app.signOut() }
-            }
-        } label: {
-            Image(systemName: "person.crop.circle")
-                .accessibilityLabel("アカウント")
         }
     }
 }

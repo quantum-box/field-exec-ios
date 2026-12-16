@@ -14,7 +14,7 @@ struct RootView: View {
         case .choosingTenant:
             TenantPickerView()
         case let .ready(tenant):
-            DashboardView(tenant: tenant)
+            MainView(tenant: tenant)
                 // 会社を替えたら、画面の状態も作り直す。
                 .id(tenant.id + (app.isDemo ? "-demo" : ""))
         }
@@ -27,13 +27,13 @@ struct SignInView: View {
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
-            Image(systemName: "chart.bar.doc.horizontal")
+            Image(systemName: "square.grid.2x2.fill")
                 .font(.system(size: 56))
                 .foregroundStyle(.tint)
             VStack(spacing: 8) {
-                Text("社長の数字")
+                Text("Field")
                     .font(.largeTitle.bold())
-                Text("管理者が選んだ会社の数字を、\nスマホですぐに見られます。")
+                Text("打刻・シフト・日報・予約・会社の数字。\nあなたの仕事に要る画面だけが出ます。")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
             }

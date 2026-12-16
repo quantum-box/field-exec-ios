@@ -11,6 +11,7 @@ struct FieldRequest: Sendable, Equatable {
     var path: String
     var query: [URLQueryItem] = []
     var tenant: TenantHeaders
+    var body: Data?
 }
 
 enum FieldAPIError: Error, Equatable {
@@ -63,6 +64,10 @@ struct LiveFieldHTTP: FieldHTTP {
         urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue(request.tenant.operatorId, forHTTPHeaderField: "x-operator-id")
         urlRequest.setValue(request.tenant.platformId, forHTTPHeaderField: "x-platform-id")
+        if let body = request.body {
+            urlRequest.httpBody = body
+            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         let data: Data
         let response: URLResponse

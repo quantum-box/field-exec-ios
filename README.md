@@ -1,21 +1,29 @@
-# 社長の数字（TACHYON Field 社長用ダッシュボード iPhone アプリ）
+# Field（TACHYON Field の業務 iPhone アプリ）
 
-TACHYON Field の「社長用ダッシュボード」を iPhone で見るためのアプリです。
+TACHYON Field の仕事を iPhone でするためのアプリです。**使う人ごとに、要る画面だけが出ます。**
 
-- 管理者が Field の画面で数字のカードを選んで並べ、見る人（社長など）に共有します。
-- 見る人はこのアプリでサインインし、会社を選ぶと、共有されたダッシュボードが開きます。
-- 数字は見る人自身の権限で読みます。見る権限がない数字は「この数字を見る権限がありません。」と出ます。
+- どの画面を出すかは、管理者が Field の Web 管理画面「スマホアプリ」で決めます。会社の標準と、人ごとの設定があります。
+- アプリはその設定を読んで、下のタブに並べます。アプリの側には設定を持ちません。
+- 設定は画面を出すかどうかだけです。見てよい・書いてよい範囲は、その人の Field の権限で決まります。
 
-Web 版（`/exec`）と同じカード・同じ読み方です。
+## 画面
 
-## できること
+| id | 画面 | できること |
+| --- | --- | --- |
+| `executive-dashboard` | ダッシュボード | 管理者が並べて共有した数字のカードを見る（Web 版の「社長用ダッシュボード」と同じカード・同じ読み方） |
+| `timecard` | 打刻 | 出勤・休憩・退勤を記録し、最近の記録を見る |
+| `my-shifts` | シフト | 自分のシフトを 2 週間分見る |
+| `work-reports` | 日報 | お店の日報を書いて提出する。送る前の入力は端末に残る |
+| `reservations` | 予約 | その日の予約を早い順に見て、電話をかける |
 
-- サインイン（Cognito のマネージドログイン。ASWebAuthenticationSession + PKCE）。トークンは Keychain に入れます
-- 会社（テナント）を選ぶ・切り替える
-- 共有されたダッシュボードをタブで切り替える
-- カード：売上・粗利（粗利率つき）・今日の口座残高・店舗別の売上（棒つき一覧、8 店まで）・売掛／買掛の残り・未入金の請求・注文数・新規顧客数・今日の予約
-- 引っぱって更新。画面の上に「HH:MM 時点」と、いつ読んだ数字かを出します
-- アプリに戻ったとき、5 分以上たっていたら読み直します
+- アプリが知らない id は無視します。API に画面が増えても、古いアプリは壊れません。
+- ダッシュボードが 1 つも共有されていない人には、ほかに画面があれば、ダッシュボードのタブを出しません。
+- 出す画面が 1 つだけなら、タブを出さずにその画面を開きます。
+- アプリに戻ったとき、5 分以上たっていたら設定を読み直します。
+
+画面を足すときは、`AppFeature` に id を足し、`MainView` に画面をつなぎ、Field の API と管理画面にも同じ id を足します。
+
+サインインは Cognito のマネージドログイン（ASWebAuthenticationSession + PKCE）です。トークンは Keychain に入れます。
 
 ## 必要なもの
 
@@ -45,7 +53,7 @@ Web 版（`/exec`）と同じカード・同じ読み方です。
    | `FIELD_API_HOST` | TACHYON Field の API のホスト名 |
    | `FIELD_LIST_OPERATOR_ID` / `FIELD_PLATFORM_ID` | 会社の一覧を読むときに付けるテナント ID |
 
-設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、架空の会社（テスト商事株式会社）の数字を見られます。
+設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、架空の会社を開けます。「テスト商事株式会社」は 5 つの画面が全部、「見本食堂合同会社」は打刻・シフト・日報だけが出ます。
 
 ## ビルドと実行
 
@@ -69,21 +77,29 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 
 - `DecodingTests`：API の応答（ダッシュボード・会社の一覧・トークン）の読み方、PKCE、サインインの URL
 - `CardLoaderTests`：カードの組み立て（読む API と日付、まとめ読み、見る権限がないとき、読めなかったとき）と数字の見せ方
+- `FeatureTests`：出す画面の決まり方、打刻・シフト・予約・日報の動き
 - `SnapshotTests`：見本の数字で画面を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
 
 ## つくり
 
+Xcode のターゲット名とフォルダ名は、最初の名前の `FieldExec` のままです。ホーム画面に出る名前は「Field」です。
+
 | 場所 | 中身 |
 | --- | --- |
-| `FieldExec/App` | 設定の読み込み（`AppConfig`）、アプリの状態（`AppModel`）、ダッシュボードの状態（`DashboardModel`） |
+| `FieldExec/App` | 設定の読み込み（`AppConfig`）、アプリの状態（`AppModel`）、画面の種類（`AppFeature`）、出す画面の読み込み（`FeaturesModel`）、ダッシュボードの状態（`DashboardModel`） |
 | `FieldExec/Auth` | サインイン（`WebSignIn`）、トークンの更新（`SessionStore`）、Keychain |
 | `FieldExec/API` | API への出入り口（`FieldHTTP`）と応答の形 |
+| `FieldExec/Features` | 打刻・シフト・日報・予約の読み書き |
 | `FieldExec/Cards` | カードの定義・数字の読み方（`ExecutiveCardLoader`）・見せ方 |
 | `FieldExec/Views` | 画面 |
 | `FieldExec/Demo` | 見本の API |
 
-読む API（どれも見る人のトークンと、選んだ会社のヘッダー `x-operator-id` / `x-platform-id` を付けます）：
+使う API（どれも使う人のトークンと、選んだ会社のヘッダー `x-operator-id` / `x-platform-id` を付けます）：
 
+- `GET /v1/field/me/mobile-app/features`：自分に出す画面
+- `GET /v1/erp/hrm/me/attendance`、`POST /v1/erp/hrm/me/{clock-in,break-start,break-end,clock-out}`：打刻
+- `GET /v1/erp/hrm/me/shifts`：自分のシフト
+- `GET /v1/erp/work-reports/sites`・`/entry`、`POST /v1/erp/work-reports`：日報
 - `GET /v1/field/me/executive-dashboards`：自分に共有されたダッシュボード
 - `GET /v1/erp/sales-dashboard`：売上・未入金の請求
 - `GET /v1/erp/profit-summary`：粗利・粗利率
@@ -91,7 +107,7 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 - `GET /v1/erp/master-control/organization/reports/daily-flash`：店舗別の売上（月初から昨日まで）
 - `GET /v1/erp/ar-ap/summary`：売掛・買掛
 - `GET /v1/storekit/orders`：注文数・新規顧客数
-- `GET /v1/erp/reservations`：今日の予約
+- `GET /v1/erp/reservations`：今日の予約の件数、予約の一覧
 - `POST /get_tenants`：入れる会社の一覧
 
 ## 秘密の情報について

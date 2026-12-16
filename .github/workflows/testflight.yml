@@ -1,0 +1,92 @@
+# アプリをビルドして TestFlight に上げる。main への push（文書だけの変更を除く）と手動で動く。
+#
+# 値はすべてリポジトリの Secrets から読む。入れ方は README の「TestFlight で配る」。
+# fork からの PR では動かないので、外の人のコードに Secrets は渡らない。
+name: testflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
+      APP_DEVELOPMENT_TEAM: ${{ secrets.APP_DEVELOPMENT_TEAM }}
+      COGNITO_DOMAIN: ${{ secrets.COGNITO_DOMAIN }}
+      COGNITO_CLIENT_ID: ${{ secrets.COGNITO_CLIENT_ID }}
+      COGNITO_REDIRECT_SCHEME: ${{ secrets.COGNITO_REDIRECT_SCHEME }}
+      FIELD_API_HOST: ${{ secrets.FIELD_API_HOST }}
+      FIELD_LIST_OPERATOR_ID: ${{ secrets.FIELD_LIST_OPERATOR_ID }}
+      FIELD_PLATFORM_ID: ${{ secrets.FIELD_PLATFORM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 設定がそろっているか
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=0
+          for name in APP_BUNDLE_ID APP_DEVELOPMENT_TEAM COGNITO_DOMAIN COGNITO_CLIENT_ID COGNITO_REDIRECT_SCHEME \
+            FIELD_API_HOST FIELD_LIST_OPERATOR_ID FIELD_PLATFORM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            [ -n "${!name}" ] || { echo "::error::Secret $name がありません（README の「TestFlight で配る」）"; missing=1; }
+          done
+          exit $missing
+
+      - name: 設定と鍵を置く
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          for name in APP_BUNDLE_ID APP_DEVELOPMENT_TEAM COGNITO_DOMAIN COGNITO_CLIENT_ID COGNITO_REDIRECT_SCHEME \
+            FIELD_API_HOST FIELD_LIST_OPERATOR_ID FIELD_PLATFORM_ID; do
+            printf '%s = %s\n' "$name" "${!name}"
+          done > Config/Config.xcconfig
+          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc.p8")
+
+      # 配布用の署名は次の手順で Apple が付ける。ここで署名すると、実行のたびに開発用の証明書が増える。
+      - name: アーカイブ（署名なし）
+        run: |
+          xcodebuild archive -quiet \
+            -project FieldExec.xcodeproj -scheme FieldExec -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Field.xcarchive" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: 署名して TestFlight に上げる
+        run: |
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert destination -string upload "$options"
+          plutil -insert signingStyle -string automatic "$options"
+          plutil -insert teamID -string "$APP_DEVELOPMENT_TEAM" "$options"
+          plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Field.xcarchive" \
+            -exportOptionsPlist "$options" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: 鍵を消す
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc.p8" Config/Config.xcconfig

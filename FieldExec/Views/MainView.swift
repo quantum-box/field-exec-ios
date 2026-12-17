@@ -5,7 +5,8 @@ struct MainView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: FeaturesModel?
-    @State private var selection: AppFeature?
+    @State private var selection: String?
+    @State private var openedMore: AppFeature?
     let tenant: Tenant
 
     var body: some View {
@@ -46,13 +47,44 @@ struct MainView: View {
     }
 
     private func tabs(_ features: [AppFeature]) -> some View {
+        let (shown, more) = AppFeature.tabs(features)
         // 開いていた画面を管理者が外したら、先頭に戻す。
-        let current = selection.flatMap { features.contains($0) ? $0 : nil } ?? features[0]
+        let tags = shown.map(\.id) + (more.isEmpty ? [] : [Self.moreTag])
+        let current = selection.flatMap { tags.contains($0) ? $0 : nil } ?? tags[0]
         return TabView(selection: Binding(get: { current }, set: { selection = $0 })) {
-            ForEach(features) { feature in
+            ForEach(shown) { feature in
                 screen(feature)
-                    .tabItem { Label(model?.title(of: feature) ?? feature.title, systemImage: feature.systemImage) }
-                    .tag(feature)
+                    .tabItem { label(feature) }
+                    .tag(feature.id)
+            }
+            if !more.isEmpty {
+                moreScreens(more)
+                    .tabItem { Label("その他", systemImage: "ellipsis") }
+                    .tag(Self.moreTag)
+            }
+        }
+    }
+
+    private static let moreTag = "more"
+
+    private func label(_ feature: AppFeature) -> some View {
+        Label(model?.title(of: feature) ?? feature.title, systemImage: feature.systemImage)
+    }
+
+    /// タブに入り切らない画面の一覧。選ぶとその画面に替わり、左上の「その他」で戻る。
+    @ViewBuilder
+    private func moreScreens(_ features: [AppFeature]) -> some View {
+        if let opened = openedMore, features.contains(opened) {
+            screen(opened)
+                .environment(\.openedMore, $openedMore)
+        } else {
+            NavigationStack {
+                List(features) { feature in
+                    Button { openedMore = feature } label: { label(feature) }
+                }
+                .navigationTitle("その他")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { AccountMenu(tenant: tenant) }
             }
         }
     }
@@ -66,6 +98,7 @@ struct MainView: View {
         )
         switch feature {
         case .executiveDashboard: DashboardView(tenant: tenant)
+        case .reports: ReportsView(tenant: tenant, client: client)
         case .timecard: TimecardView(tenant: tenant, client: client)
         case .myShifts: ShiftsView(tenant: tenant, client: client)
         case .workReports: WorkReportView(tenant: tenant, client: client, user: app.email ?? "")
@@ -88,12 +121,23 @@ struct MainView: View {
     }
 }
 
-/// どの画面の右上にもある、会社の切り替えとサインアウト。
+extension EnvironmentValues {
+    /// 「その他」から開いた画面にだけある。空にすると一覧に戻る。
+    @Entry var openedMore: Binding<AppFeature?>?
+}
+
+/// どの画面の右上にもある、会社の切り替えとサインアウト。「その他」から開いた画面では、左上に戻るボタンも出す。
 struct AccountMenu: ToolbarContent {
     @Environment(AppModel.self) private var app
+    @Environment(\.openedMore) private var openedMore
     let tenant: Tenant
 
     var body: some ToolbarContent {
+        if let openedMore {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("その他", systemImage: "chevron.left") { openedMore.wrappedValue = nil }
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Section {

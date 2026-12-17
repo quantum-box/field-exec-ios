@@ -11,6 +11,7 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
 | id | 画面 | できること |
 | --- | --- | --- |
 | `executive-dashboard` | ダッシュボード | 管理者が並べて共有した数字のカードを見る（Web 版の「ダッシュボード」と同じカード・同じ読み方） |
+| `reports` | レポート | 店舗別の日次PL を日ごとに PDF で見る。つまんで拡大し、Excel で開いたり、ほかの人に送ったりできる |
 | `timecard` | 打刻 | 出勤・休憩・退勤を記録し、最近の記録を見る |
 | `my-shifts` | シフト | 自分のシフトを 2 週間分見る |
 | `work-reports` | 日報 | お店の日報を書いて提出する。送る前の入力は端末に残る |
@@ -19,6 +20,8 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
 - アプリが知らない id は無視します。API に画面が増えても、古いアプリは壊れません。
 - ダッシュボードが 1 つも共有されていない人には、ほかに画面があれば、ダッシュボードのタブを出しません。
 - 出す画面が 1 つだけなら、タブを出さずにその画面を開きます。
+- 画面が 6 つ以上なら、5 つめからは「その他」の一覧から開きます。
+- レポートのファイルは、一覧に戻ったとき・会社を替えたとき・サインアウトしたときに端末から消します。
 - アプリに戻ったとき、5 分以上たっていたら設定を読み直します。
 
 画面を足すときは、`AppFeature` に id を足し、`MainView` に画面をつなぎ、Field の API と管理画面にも同じ id を足します。
@@ -53,7 +56,7 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
    | `FIELD_API_HOST` | TACHYON Field の API のホスト名 |
    | `FIELD_LIST_OPERATOR_ID` / `FIELD_PLATFORM_ID` | 会社の一覧を読むときに付けるテナント ID |
 
-設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、架空の会社を開けます。「テスト商事株式会社」は 5 つの画面が全部、「見本食堂合同会社」は打刻・シフト・日報だけが出ます。
+設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、架空の会社を開けます。「テスト商事株式会社」は 6 つの画面が全部、「見本食堂合同会社」は打刻・シフト・日報だけが出ます。
 
 ## ビルドと実行
 
@@ -78,6 +81,7 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 - `DecodingTests`：API の応答（ダッシュボード・会社の一覧・トークン）の読み方、PKCE、サインインの URL
 - `CardLoaderTests`：カードの組み立て（読む API と日付、まとめ読み、見る権限がないとき、読めなかったとき）と数字の見せ方
 - `FeatureTests`：出す画面の決まり方、打刻・シフト・予約・日報の動き
+- `ReportTests`：レポートの日付の並び、PDF・Excel の読み方と消し方
 - `SnapshotTests`：見本の数字で画面を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
 
 ## TestFlight で配る
@@ -105,7 +109,7 @@ Xcode のターゲット名とフォルダ名は、最初の名前の `FieldExec
 | `FieldExec/App` | 設定の読み込み（`AppConfig`）、アプリの状態（`AppModel`）、画面の種類（`AppFeature`）、出す画面の読み込み（`FeaturesModel`）、ダッシュボードの状態（`DashboardModel`） |
 | `FieldExec/Auth` | サインイン（`WebSignIn`）、トークンの更新（`SessionStore`）、Keychain |
 | `FieldExec/API` | API への出入り口（`FieldHTTP`）と応答の形 |
-| `FieldExec/Features` | 打刻・シフト・日報・予約の読み書き |
+| `FieldExec/Features` | 打刻・シフト・日報・予約・レポートの読み書き |
 | `FieldExec/Cards` | カードの定義・数字の読み方（`ExecutiveCardLoader`）・見せ方 |
 | `FieldExec/Views` | 画面 |
 | `FieldExec/Demo` | 見本の API |

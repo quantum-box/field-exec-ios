@@ -16,6 +16,16 @@ struct FeatureClient {
         return try FieldJSON.decode(type, from: data)
     }
 
+    /// PDF や Excel の中身をそのまま読む。
+    func file(_ path: String, _ query: [(String, String)]) async throws -> Data {
+        try await http.send(FieldRequest(
+            path: path,
+            query: query.map { URLQueryItem(name: $0.0, value: $0.1) },
+            tenant: tenant,
+            accept: "*/*"
+        ))
+    }
+
     func send(_ method: String, _ path: String, body: some Encodable) async throws -> Data {
         try await http.send(FieldRequest(
             method: method, path: path, tenant: tenant, body: JSONEncoder().encode(body)

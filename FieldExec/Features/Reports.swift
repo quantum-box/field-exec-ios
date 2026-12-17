@@ -1,0 +1,224 @@
+import Foundation
+import Observation
+
+/// レポートの形。API の `format` と、開くときのファイルの種類になる。
+enum ReportFormat: String, Sendable {
+    case pdf
+    case xlsx
+}
+
+/// 1 日分のレポート。一覧の 1 行。
+struct ReportDay: Equatable, Hashable, Identifiable, Sendable {
+    /// 「2026-03-15」
+    let ymd: String
+    /// その日の売上（円）。まだ入っていなければ nil。
+    let sales: Int?
+
+    var id: String { ymd }
+    var label: String { FieldDay.date(ymd: ymd).map(FieldDay.label) ?? ymd }
+}
+
+/// 一覧に出す月。
+struct ReportMonth: Equatable, Sendable {
+    let year: Int
+    let month: Int
+
+    init(containing date: Date) {
+        let parts = FieldDay.calendar.dateComponents([.year, .month], from: date)
+        year = parts.year ?? 0
+        month = parts.month ?? 0
+    }
+
+    var label: String { "\(year)年\(month)月" }
+
+    private var firstDay: Date {
+        FieldDay.calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? .distantPast
+    }
+
+    func adding(months: Int) -> ReportMonth {
+        ReportMonth(containing: FieldDay.calendar.date(byAdding: .month, value: months, to: firstDay) ?? firstDay)
+    }
+
+    /// この月で一番新しい、終わった日。今月なら昨日、前の月なら月末。
+    func lastDay(now: Date) -> Date {
+        let monthEnd = FieldDay.adding(days: -1, to: adding(months: 1).firstDay)
+        return min(monthEnd, Self.yesterday(now))
+    }
+
+    /// 新しい日から順に並べた、終わった日。
+    func days(now: Date) -> [String] {
+        let last = FieldDay.calendar.component(.day, from: lastDay(now: now))
+        return (1...last).reversed().map { String(format: "%04d-%02d-%02d", year, month, $0) }
+    }
+
+    static func yesterday(_ now: Date) -> Date {
+        FieldDay.adding(days: -1, to: FieldDay.calendar.startOfDay(for: now))
+    }
+
+    /// 開いたときの月。1 日は、昨日のある前の月を出す。
+    static func latest(now: Date) -> ReportMonth { ReportMonth(containing: yesterday(now)) }
+}
+
+enum ReportProblem: Equatable, Sendable {
+    case forbidden
+    case noStores
+    case failed
+
+    init(_ error: Error) {
+        self = error as? FieldAPIError == .forbidden ? .forbidden : .failed
+    }
+
+    var message: String {
+        switch self {
+        case .forbidden: "レポートを見る権限がありません。管理者に、経理の数字を見る権限を付けてもらってください。"
+        case .noStores: "お店がまだ登録されていません。登録すると、ここに店舗別の日次PLが並びます。"
+        case .failed: "読み込めませんでした。電波の良い所でもう一度お試しください。"
+        }
+    }
+}
+
+/// 店舗別の日次PL。1 か月分の日付を並べ、押した日の PDF・Excel を読む。
+@MainActor
+@Observable
+final class ReportsModel {
+    enum Load: Equatable {
+        case loading
+        case problem(ReportProblem)
+        case ready([ReportDay])
+    }
+
+    nonisolated static let path = "/v1/erp/master-control/organization/reports/store-daily-pl"
+
+    private(set) var load: Load = .loading
+    private(set) var title = "店舗別の日次PL"
+    private(set) var month: ReportMonth
+    let client: FeatureClient
+    private let now: () -> Date
+
+    init(client: FeatureClient, now: @escaping () -> Date = Date.init) {
+        self.client = client
+        self.now = now
+        month = .latest(now: now())
+    }
+
+    var hasNextMonth: Bool { month != .latest(now: now()) }
+
+    func show(monthsFromCurrent offset: Int) async {
+        guard offset < 0 || hasNextMonth else { return }
+        month = month.adding(months: offset)
+        load = .loading
+        await refresh()
+    }
+
+    func refresh() async {
+        struct Report: Decodable {
+            struct Site: Decodable {}
+            struct Day: Decodable {
+                let date: String
+                let sales: Int?
+            }
+            let title: String
+            let sites: [Site]
+            let daily: [Day]?
+        }
+        let wanted = month
+        let now = now()
+        do {
+            let report = try await client.get(Report.self, Self.path, [
+                ("businessDate", FieldDay.ymd(wanted.lastDay(now: now))),
+            ])
+            // 待っている間に月を変えていたら、古い月の答えは捨てる。
+            guard wanted == month else { return }
+            title = report.title.nilIfEmpty ?? title
+            guard !report.sites.isEmpty else {
+                load = .problem(.noStores)
+                return
+            }
+            let sales = Dictionary((report.daily ?? []).map { ($0.date, $0.sales) }, uniquingKeysWith: { $1 })
+            load = .ready(wanted.days(now: now).map { ReportDay(ymd: $0, sales: sales[$0] ?? nil) })
+        } catch FieldAPIError.unauthorized {
+            client.onSessionExpired()
+        } catch {
+            guard wanted == month else { return }
+            let problem = ReportProblem(error)
+            if case .ready = load, problem == .failed { return }
+            load = .problem(problem)
+        }
+    }
+}
+
+/// 1 日分のレポートのファイル。PDF は開いたときに、Excel は頼まれたときに読む。
+@MainActor
+@Observable
+final class ReportFileModel {
+    enum Load: Equatable {
+        case loading
+        case problem(ReportProblem)
+        case ready(URL)
+    }
+
+    private(set) var pdf: Load = .loading
+    private(set) var readingExcel = false
+    var excel: URL?
+    var excelFailure: String?
+
+    private let client: FeatureClient
+    private let files: ReportFiles
+    private let day: ReportDay
+
+    init(client: FeatureClient, day: ReportDay, files: ReportFiles = ReportFiles()) {
+        self.client = client
+        self.day = day
+        self.files = files
+    }
+
+    func readPDF() async {
+        pdf = .loading
+        do {
+            pdf = .ready(try await read(.pdf))
+        } catch FieldAPIError.unauthorized {
+            client.onSessionExpired()
+        } catch {
+            pdf = .problem(ReportProblem(error))
+        }
+    }
+
+    func openExcel() async {
+        guard !readingExcel else { return }
+        readingExcel = true
+        defer { readingExcel = false }
+        do {
+            excel = try await read(.xlsx)
+        } catch FieldAPIError.unauthorized {
+            client.onSessionExpired()
+        } catch {
+            excelFailure = ReportProblem(error).message
+        }
+    }
+
+    private func read(_ format: ReportFormat) async throws -> URL {
+        let data = try await client.file(ReportsModel.path, [
+            ("businessDate", day.ymd), ("format", format.rawValue),
+        ])
+        return try files.save(data, name: "店舗別日次PL_\(day.ymd).\(format.rawValue)")
+    }
+}
+
+/// 共有や Excel に渡すための置き場所。会社の数字なので端末のロック中は読めないようにし、
+/// 一覧に戻ったとき・会社を替えたとき・サインアウトしたときに消す。
+struct ReportFiles: Sendable {
+    var root = URL.temporaryDirectory.appending(path: "reports", directoryHint: .isDirectory)
+
+    func save(_ data: Data, name: String) throws -> URL {
+        // 同じ日を開き直しても、前に共有したファイルを書き換えない。
+        let folder = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: name)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        return url
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}

@@ -60,6 +60,13 @@ struct FeatureListTests {
             == [.executiveDashboard, .timecard])
     }
 
+    @Test func タブに入り切らない画面はその他に回す() {
+        let all = AppFeature.allCases
+        #expect(AppFeature.tabs(Array(all.prefix(5))).more.isEmpty)
+        let (shown, more) = AppFeature.tabs(all)
+        #expect(shown.count == 4 && shown + more == all)
+    }
+
     @Test func 最初に読めなければ読めなかったと出す() async {
         let http = StubHTTP()
         http.failures[FieldAPI.myFeaturesPath] = .network

@@ -97,14 +97,14 @@ struct ReportDaysView: View {
             Button { Task { await model.show(monthsFromCurrent: -1) } } label: {
                 Image(systemName: "chevron.left").frame(width: 44, height: 44)
             }
-            .accessibilityLabel("前の月")
+            .accessibilityLabel(model.source.dates == .monthEnd ? "前の 12 か月" : "前の月")
             Spacer()
-            Text(model.month.label).font(.headline).monospacedDigit()
+            Text(model.periodLabel).font(.headline).monospacedDigit()
             Spacer()
             Button { Task { await model.show(monthsFromCurrent: 1) } } label: {
                 Image(systemName: "chevron.right").frame(width: 44, height: 44)
             }
-            .accessibilityLabel("次の月")
+            .accessibilityLabel(model.source.dates == .monthEnd ? "次の 12 か月" : "次の月")
             .disabled(!model.hasNextMonth)
         }
         .padding(.horizontal, 8)
@@ -130,13 +130,15 @@ struct ReportDayRow: View {
         HStack(alignment: .firstTextBaseline) {
             Text(day.label)
             Spacer()
-            if let sales = day.sales {
+            if day.monthly {
+                Text("月末までの数字").font(.footnote).foregroundStyle(.secondary)
+            } else if let sales = day.sales {
                 Text(Formatters.jpy(Double(sales))).monospacedDigit()
             } else {
                 Text("売上の入力なし").font(.footnote)
             }
         }
-        .foregroundStyle(day.sales == nil ? .secondary : .primary)
+        .foregroundStyle(day.sales == nil && !day.monthly ? .secondary : .primary)
         .accessibilityElement(children: .combine)
     }
 }

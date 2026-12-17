@@ -13,9 +13,14 @@ struct ReportDay: Equatable, Hashable, Identifiable, Sendable {
     let ymd: String
     /// その日の売上（円）。まだ入っていなければ nil。
     let sales: Int?
+    /// 月末だけを並べる一覧の 1 行。月の名前で出し、売上は出さない。
+    var monthly = false
 
     var id: String { ymd }
-    var label: String { FieldDay.date(ymd: ymd).map(FieldDay.label) ?? ymd }
+    var label: String {
+        guard let date = FieldDay.date(ymd: ymd) else { return ymd }
+        return monthly ? ReportMonth(containing: date).label : FieldDay.label(date)
+    }
 }
 
 /// 一覧に出す月。
@@ -30,6 +35,9 @@ struct ReportMonth: Equatable, Sendable {
     }
 
     var label: String { "\(year)年\(month)月" }
+
+    /// この月の最後の日。
+    var monthEnd: Date { FieldDay.adding(days: -1, to: adding(months: 1).firstDay) }
 
     private var firstDay: Date {
         FieldDay.calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? .distantPast
@@ -57,6 +65,14 @@ struct ReportMonth: Equatable, Sendable {
 
     /// 開いたときの月。1 日は、昨日のある前の月を出す。
     static func latest(now: Date) -> ReportMonth { ReportMonth(containing: yesterday(now)) }
+
+    /// 締めた（終わった）一番新しい月。今月の前の月。
+    static func closed(now: Date) -> ReportMonth { ReportMonth(containing: now).adding(months: -1) }
+
+    /// この月から前へ 12 か月分の月末。新しい月から順に。
+    func monthEnds() -> [String] {
+        (0..<12).map { FieldDay.ymd(adding(months: -$0).monthEnd) }
+    }
 }
 
 /// レポートのもと。管理者が作ったダッシュボードの表か、店舗別の日次PLの全部の数字。
@@ -64,6 +80,8 @@ struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
     /// ダッシュボードの id。nil なら店舗別の日次PLの全部。
     let dashboardId: String?
     let name: String
+    var dates: ReportDates = .daily
+    var openOn: ReportOpenOn = .yesterday
 
     var id: String { dashboardId ?? "store-daily-pl" }
 
@@ -74,7 +92,9 @@ struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
 
     /// 表のあるダッシュボードを先に、最後に全部の数字を並べる。
     static func list(_ dashboards: [ExecutiveDashboard]) -> [ReportSource] {
-        dashboards.filter(\.hasTables).map { ReportSource(dashboardId: $0.id, name: $0.name) } + [.whole]
+        dashboards.filter(\.hasTables).map {
+            ReportSource(dashboardId: $0.id, name: $0.name, dates: $0.reportDates, openOn: $0.openOn)
+        } + [.whole]
     }
 }
 
@@ -120,7 +140,7 @@ enum ReportProblem: Equatable, Sendable {
     }
 }
 
-/// 1 か月分の日付を並べ、押した日の PDF・Excel を読む。
+/// 1 か月分の日付（月末だけなら 12 か月分の月末）を並べ、押した日の PDF・Excel を読む。
 @MainActor
 @Observable
 final class ReportsModel {
@@ -144,14 +164,30 @@ final class ReportsModel {
         self.source = source
         self.now = now
         title = source.name
-        month = .latest(now: now())
+        month = Self.first(source, now: now())
     }
 
-    var hasNextMonth: Bool { month != .latest(now: now()) }
+    /// 開いたときの月。月末だけなら締めた月、前の月から開くなら締めた前の月。
+    private static func first(_ source: ReportSource, now: Date) -> ReportMonth {
+        if source.dates == .monthEnd || source.openOn == .lastMonthEnd { return .closed(now: now) }
+        return .latest(now: now)
+    }
+
+    /// 前後に送る幅。月末だけなら 12 か月ずつ。
+    private var step: Int { source.dates == .monthEnd ? 12 : 1 }
+
+    var hasNextMonth: Bool {
+        month != (source.dates == .monthEnd ? .closed(now: now()) : .latest(now: now()))
+    }
+
+    /// 上に出す期間。月末だけなら「2025年12月〜2026年11月」。
+    var periodLabel: String {
+        source.dates == .monthEnd ? "\(month.adding(months: -11).label)〜\(month.label)" : month.label
+    }
 
     func show(monthsFromCurrent offset: Int) async {
         guard offset < 0 || hasNextMonth else { return }
-        month = month.adding(months: offset)
+        month = month.adding(months: offset * step)
         load = .loading
         await refresh()
     }
@@ -170,8 +206,10 @@ final class ReportsModel {
         let wanted = month
         let now = now()
         do {
+            let monthly = source.dates == .monthEnd
+            let asked = monthly ? wanted.monthEnd : wanted.lastDay(now: now)
             let report = try await client.get(Report.self, Self.path, [
-                ("businessDate", FieldDay.ymd(wanted.lastDay(now: now))),
+                ("businessDate", FieldDay.ymd(asked)),
             ] + source.query)
             // 待っている間に月を変えていたら、古い月の答えは捨てる。
             guard wanted == month else { return }
@@ -179,6 +217,10 @@ final class ReportsModel {
             if source.dashboardId == nil { title = report.title.nilIfEmpty ?? title }
             guard !report.sites.isEmpty else {
                 load = .problem(.noStores)
+                return
+            }
+            if monthly {
+                load = .ready(wanted.monthEnds().map { ReportDay(ymd: $0, sales: nil, monthly: true) })
                 return
             }
             let sales = Dictionary((report.daily ?? []).map { ($0.date, $0.sales) }, uniquingKeysWith: { $1 })

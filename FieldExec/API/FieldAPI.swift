@@ -19,6 +19,22 @@ struct ExecutiveDashboard: Sendable, Equatable, Identifiable {
     var cards: [ExecutiveCardID]
     /// 表があるか。表のあるダッシュボードは、レポートとして PDF・Excel にできる。
     var hasTables = false
+    /// レポートの一覧に並べる日。管理者が決める。
+    var reportDates: ReportDates = .daily
+    /// レポートの一覧を開いたときの日。管理者が決める。
+    var openOn: ReportOpenOn = .yesterday
+}
+
+/// レポートの一覧に並べる日。毎日か、締めた月の月末だけか。
+enum ReportDates: String, Sendable, Hashable {
+    case daily
+    case monthEnd
+}
+
+/// レポートの一覧を開いたときの日。昨日のある月か、締めた前の月か。
+enum ReportOpenOn: String, Sendable, Hashable {
+    case yesterday
+    case lastMonthEnd
 }
 
 enum FieldJSON {
@@ -89,6 +105,8 @@ struct FieldAPI: Sendable {
                 let cards: [String]
                 struct Table: Decodable { let id: String }
                 let tables: [Table]?
+                let reportDates: String?
+                let openOn: String?
             }
             let dashboards: [Dashboard]
         }
@@ -97,7 +115,10 @@ struct FieldAPI: Sendable {
                 id: $0.id,
                 name: $0.name,
                 cards: ExecutiveCardID.known($0.cards),
-                hasTables: !($0.tables ?? []).isEmpty
+                hasTables: !($0.tables ?? []).isEmpty,
+                // 知らない値や、まだ送らない API では、いままでどおり毎日・昨日から。
+                reportDates: $0.reportDates.flatMap(ReportDates.init(rawValue:)) ?? .daily,
+                openOn: $0.openOn.flatMap(ReportOpenOn.init(rawValue:)) ?? .yesterday
             )
         }
     }

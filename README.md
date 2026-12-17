@@ -66,6 +66,7 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
    | `FIELD_API_SCHEME` | ふつうは `https`。手元の API を使うときだけ `http` |
    | `FIELD_API_HOST` | TACHYON Field の API のホスト名 |
    | `FIELD_LIST_OPERATOR_ID` / `FIELD_PLATFORM_ID` | 会社の一覧を読むときに付けるテナント ID |
+   | `FIELD_SANDBOX_LIST_OPERATOR_ID` / `FIELD_SANDBOX_PLATFORM_ID` | 検証環境の会社も一覧に出すときのテナント ID（Web 版と同じ値）。空なら本番の会社だけを出す |
 
 設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、架空の会社を開けます。「テスト商事株式会社」は 6 つの画面が全部、「見本食堂合同会社」は打刻・シフト・日報だけが出ます。
 

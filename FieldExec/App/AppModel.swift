@@ -55,11 +55,11 @@ final class AppModel {
         return LiveFieldHTTP(baseURL: baseURL, sessionStore: sessionStore, accountId: accountId)
     }
 
-    /// 会社の一覧を読むときのヘッダー。
-    var listHeaders: TenantHeaders {
+    /// 会社の一覧を読みに行く先。見本のときは見本の会社だけ。
+    var tenantListSources: [TenantListSource] {
         isDemo
-            ? DemoFieldHTTP.headers
-            : TenantHeaders(operatorId: config.listOperatorId, platformId: config.platformId)
+            ? [TenantListSource(environment: .production, headers: DemoFieldHTTP.headers)]
+            : config.tenantListSources
     }
 
     func headers(for tenant: Tenant) -> TenantHeaders {

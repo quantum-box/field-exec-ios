@@ -46,7 +46,14 @@ struct TenantPickerView: View {
                     app.choose(tenant)
                 } label: {
                     HStack {
-                        Text(tenant.name).foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tenant.name).foregroundStyle(.primary)
+                            if tenant.isSandbox {
+                                Text("検証環境")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
@@ -81,7 +88,7 @@ struct TenantPickerView: View {
     private func load() async {
         if case .ready = state {} else { state = .loading }
         do {
-            let tenants = try await FieldAPI(http: app.http).listTenants(listHeaders: app.listHeaders)
+            let tenants = try await FieldAPI(http: app.http).listTenants(from: app.tenantListSources)
             state = .ready(tenants)
         } catch FieldAPIError.unauthorized {
             app.sessionExpired()

@@ -25,6 +25,11 @@ read -r -p "Issuer ID（App Store Connect の「統合」に出る値）: " issu
 [ -n "$issuer" ] || { echo "Issuer ID が空です。" >&2; exit 1; }
 
 for name in "${names[@]}"; do value "$name" | tr -d '\n' | gh secret set "$name" -R "$repo"; done
+# 検証環境の会社を一覧に出す値。入っているときだけ送る（無ければ本番の会社だけ）。
+for name in FIELD_SANDBOX_LIST_OPERATOR_ID FIELD_SANDBOX_PLATFORM_ID; do
+  v=$(value "$name")
+  [ -z "$v" ] || printf '%s' "$v" | gh secret set "$name" -R "$repo"
+done
 printf '%s' "$key_id" | gh secret set ASC_KEY_ID -R "$repo"
 printf '%s' "$issuer" | gh secret set ASC_ISSUER_ID -R "$repo"
 gh secret set ASC_KEY_P8 -R "$repo" < "$key"

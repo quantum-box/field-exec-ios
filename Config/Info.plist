@@ -18,6 +18,10 @@
 		<string>$(FIELD_LIST_OPERATOR_ID)</string>
 		<key>PlatformId</key>
 		<string>$(FIELD_PLATFORM_ID)</string>
+		<key>SandboxListOperatorId</key>
+		<string>$(FIELD_SANDBOX_LIST_OPERATOR_ID)</string>
+		<key>SandboxPlatformId</key>
+		<string>$(FIELD_SANDBOX_PLATFORM_ID)</string>
 	</dict>
 </dict>
 </plist>

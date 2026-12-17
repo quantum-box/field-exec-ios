@@ -10,6 +10,9 @@ struct AppConfig: Sendable, Equatable {
     var apiHost: String
     var listOperatorId: String
     var platformId: String
+    /// 検証環境の会社も一覧に出すときの値。どちらかが空なら、本番の会社だけを出す。
+    var sandboxListOperatorId = ""
+    var sandboxPlatformId = ""
 
     static let empty = AppConfig(
         cognitoDomain: "", cognitoClientId: "", cognitoRedirectScheme: "",
@@ -53,6 +56,8 @@ struct AppConfig: Sendable, Equatable {
             listOperatorId: value("ListOperatorId"),
             platformId: value("PlatformId")
         )
+        sandboxListOperatorId = value("SandboxListOperatorId")
+        sandboxPlatformId = value("SandboxPlatformId")
     }
 
     /// 足りない設定の名前。空ならそろっている。
@@ -68,6 +73,21 @@ struct AppConfig: Sendable, Equatable {
     }
 
     var isComplete: Bool { missingKeys.isEmpty }
+
+    /// 会社の一覧を読みに行く先。本番と、設定があれば検証環境。Web 版と同じ。
+    var tenantListSources: [TenantListSource] {
+        var sources = [TenantListSource(
+            environment: .production,
+            headers: TenantHeaders(operatorId: listOperatorId, platformId: platformId)
+        )]
+        if !sandboxListOperatorId.isEmpty, !sandboxPlatformId.isEmpty {
+            sources.append(TenantListSource(
+                environment: .sandbox,
+                headers: TenantHeaders(operatorId: sandboxListOperatorId, platformId: sandboxPlatformId)
+            ))
+        }
+        return sources
+    }
 
     var redirectURI: String { "\(cognitoRedirectScheme)://auth/callback" }
 

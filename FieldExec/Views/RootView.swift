@@ -4,6 +4,23 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        content
+            .alert(
+                "サインインできませんでした",
+                isPresented: Binding(
+                    // サインインの画面では画面の中に出すので、ほかの画面（アカウントを足したとき）だけ。
+                    get: { app.signInError != nil && app.phase != .signedOut },
+                    set: { if !$0 { app.signInError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(app.signInError ?? "")
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch app.phase {
         case .starting:
             ProgressView()
@@ -13,10 +30,12 @@ struct RootView: View {
             SignInView()
         case .choosingTenant:
             TenantPickerView()
+                // アカウントを替えたら、その人の会社を読み直す。
+                .id(app.accountId ?? "demo")
         case let .ready(tenant):
             MainView(tenant: tenant)
-                // 会社を替えたら、画面の状態も作り直す。
-                .id(tenant.id + (app.isDemo ? "-demo" : ""))
+                // 会社やアカウントを替えたら、画面の状態も作り直す。
+                .id([app.accountId ?? "demo", tenant.id].joined(separator: ":"))
         }
     }
 }
@@ -38,6 +57,9 @@ struct SignInView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if !app.accounts.isEmpty {
+                savedAccounts
+            }
             if let error = app.signInError {
                 Text(error)
                     .font(.callout)
@@ -48,7 +70,11 @@ struct SignInView: View {
                 Task { await app.signIn() }
             } label: {
                 Group {
-                    if app.signingIn { ProgressView() } else { Text("サインイン") }
+                    if app.signingIn {
+                        ProgressView()
+                    } else {
+                        Text(app.accounts.isEmpty ? "サインイン" : "別のアカウントでサインイン")
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
@@ -62,6 +88,34 @@ struct SignInView: View {
             #endif
         }
         .padding(24)
+    }
+
+    /// この端末に残っているアカウント。押すとサインインし直さずに入れる。
+    private var savedAccounts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("この端末のアカウント")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            ForEach(app.accounts) { account in
+                Button {
+                    app.switchAccount(to: account.id)
+                } label: {
+                    HStack {
+                        Image(systemName: "person.crop.circle")
+                        Text(account.email)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
     }
 }
 

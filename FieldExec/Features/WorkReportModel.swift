@@ -24,9 +24,17 @@ struct ReportDraftStore {
         }
     }
 
-    /// サインアウトしたら、次に使う人に見えないように全部消す。
+    /// 書きかけを全部消す。
     static func clearAll(_ defaults: UserDefaults) {
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// サインアウトした人の書きかけだけを消す。同じ端末のほかのアカウントの書きかけは残す。
+    static func clear(user: String, in defaults: UserDefaults) {
+        let mine = prefix + user + ":"
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(mine) {
             defaults.removeObject(forKey: key)
         }
     }

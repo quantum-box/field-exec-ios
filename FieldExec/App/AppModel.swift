@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// アプリ全体の状態：サインインしているか、どの会社を見ているか。
+/// アプリ全体の状態：だれでサインインしているか、どの会社を見ているか。
+/// サインインは何人分でも持てて、いま使うアカウントを 1 つ選ぶ。
 @MainActor
 @Observable
 final class AppModel {
@@ -17,7 +18,10 @@ final class AppModel {
     let config: AppConfig
     private(set) var phase: Phase = .starting
     private(set) var isDemo: Bool
-    private(set) var email: String?
+    /// この端末に残っているアカウント（見本のときは空）。
+    private(set) var accounts: [Account] = []
+    /// いま使っているアカウント。
+    private(set) var accountId: String?
     private(set) var signingIn = false
     var signInError: String?
 
@@ -26,17 +30,29 @@ final class AppModel {
     private let webSignIn = WebSignIn()
     private let defaults: UserDefaults
 
-    init(config: AppConfig, demo: Bool = false, defaults: UserDefaults = .standard) {
+    init(
+        config: AppConfig,
+        demo: Bool = false,
+        defaults: UserDefaults = .standard,
+        vault: TokenVault = KeychainStore()
+    ) {
         self.config = config
         self.isDemo = demo
         self.defaults = defaults
-        self.sessionStore = SessionStore(config: config)
+        self.sessionStore = SessionStore(config: config, vault: vault)
     }
+
+    var email: String? {
+        if isDemo { return "demo@example.com" }
+        return account?.email
+    }
+
+    var account: Account? { accounts.first { $0.id == accountId } }
 
     /// API への出入り口。見本のときは決まった JSON を返すものを使う。
     var http: FieldHTTP {
-        guard !isDemo, let baseURL = config.apiBaseURL else { return demoHTTP }
-        return LiveFieldHTTP(baseURL: baseURL, sessionStore: sessionStore)
+        guard !isDemo, let baseURL = config.apiBaseURL, let accountId else { return demoHTTP }
+        return LiveFieldHTTP(baseURL: baseURL, sessionStore: sessionStore, accountId: accountId)
     }
 
     /// 会社の一覧を読むときのヘッダー。
@@ -53,7 +69,6 @@ final class AppModel {
     func bootstrap() async {
         guard phase == .starting else { return }
         if isDemo {
-            email = "demo@example.com"
             phase = savedTenant.map(Phase.ready) ?? .choosingTenant
             return
         }
@@ -61,24 +76,27 @@ final class AppModel {
             phase = .needsConfig
             return
         }
-        guard let tokens = await sessionStore.current else {
+        accounts = await sessionStore.accounts
+        let saved = defaults.string(forKey: Self.activeAccountKey)
+        guard let id = accounts.first(where: { $0.id == saved })?.id ?? accounts.first?.id else {
             phase = .signedOut
             return
         }
-        email = tokens.email
-        phase = savedTenant.map(Phase.ready) ?? .choosingTenant
+        migrateLegacyTenant(to: id)
+        activate(id)
     }
 
-    func signIn() async {
+    /// サインインする。adding が true のときは、いまのアカウントを残したまま、別の人で入る。
+    func signIn(adding: Bool = false) async {
         guard !signingIn else { return }
         signingIn = true
         signInError = nil
         defer { signingIn = false }
         do {
-            let tokens = try await webSignIn.signIn(config: config)
-            await sessionStore.store(tokens)
-            email = tokens.email
-            phase = savedTenant.map(Phase.ready) ?? .choosingTenant
+            // ほかのアカウントが残っているときは、ブラウザに残ったサインインを使わない。
+            let fresh = adding || !accounts.isEmpty
+            let tokens = try await webSignIn.signIn(config: config, fresh: fresh)
+            try await didSignIn(tokens)
         } catch AuthError.cancelled {
             // やめただけなので、何も出さない。
         } catch {
@@ -86,10 +104,25 @@ final class AppModel {
         }
     }
 
+    /// 受け取ったトークンを置いて、そのアカウントに切り替える。
+    func didSignIn(_ tokens: TokenSet) async throws {
+        let id = try await sessionStore.store(tokens)
+        accounts = await sessionStore.accounts
+        if isDemo { isDemo = false }
+        activate(id)
+    }
+
+    /// 残っている別のアカウントに切り替える。サインインし直さなくてよい。
+    func switchAccount(to id: String) {
+        guard id != accountId, accounts.contains(where: { $0.id == id }) else { return }
+        ReportFiles.shared.clear()
+        signInError = nil
+        activate(id)
+    }
+
     /// 設定がなくても、見本の数字で画面を見られるようにする。
     func startDemo() {
         isDemo = true
-        email = "demo@example.com"
         phase = .choosingTenant
     }
 
@@ -103,42 +136,97 @@ final class AppModel {
         phase = .choosingTenant
     }
 
+    /// いまのアカウントだけサインアウトする。ほかにアカウントが残っていれば、そちらに切り替える。
     func signOut() async {
-        ReportDraftStore.clearAll(defaults)
-        await leave()
-    }
-
-    private func leave() async {
         ReportFiles.shared.clear()
-        savedTenant = nil
-        email = nil
         if isDemo {
+            if let email { ReportDraftStore.clear(user: email, in: defaults) }
+            savedTenant = nil
             isDemo = false
-            phase = config.isComplete ? .signedOut : .needsConfig
+            if !config.isComplete {
+                phase = .needsConfig
+            } else if let accountId {
+                activate(accountId)
+            } else {
+                phase = .signedOut
+            }
             return
         }
-        await sessionStore.signOut()
-        phase = .signedOut
+        guard let id = accountId else {
+            phase = .signedOut
+            return
+        }
+        if let email { ReportDraftStore.clear(user: email, in: defaults) }
+        savedTenant = nil
+        await sessionStore.signOut(id)
+        await afterRemoving(id)
     }
 
     /// サインインが切れた（更新もできなかった）。自分で出たわけではないので、書きかけの日報は残す。
+    /// ほかのアカウントには切り替えず、サインインの画面で「もう一度」か「別のアカウント」を選んでもらう。
     func sessionExpired() {
         signInError = AuthError.signedOut.errorDescription
-        Task { await leave() }
+        guard !isDemo, let id = accountId else {
+            Task { await signOut() }
+            return
+        }
+        Task {
+            await sessionStore.forget(id)
+            accounts = await sessionStore.accounts
+            accountId = nil
+            ReportFiles.shared.clear()
+            phase = .signedOut
+        }
     }
 
-    private var tenantKey: String { isDemo ? "FieldExec.demoTenant" : "FieldExec.selectedTenant" }
+    private func afterRemoving(_ id: String) async {
+        accounts = await sessionStore.accounts
+        if let next = accounts.first {
+            activate(next.id)
+        } else {
+            accountId = nil
+            defaults.removeObject(forKey: Self.activeAccountKey)
+            phase = .signedOut
+        }
+    }
+
+    private func activate(_ id: String) {
+        accountId = id
+        defaults.set(id, forKey: Self.activeAccountKey)
+        phase = savedTenant.map(Phase.ready) ?? .choosingTenant
+    }
+
+    // MARK: 端末に残す値
+
+    static let activeAccountKey = "FieldExec.activeAccount"
+    private static let legacyTenantKey = "FieldExec.selectedTenant"
+
+    /// 選んだ会社は、アカウントごとに覚える。
+    private var tenantKey: String? {
+        if isDemo { return "FieldExec.demoTenant" }
+        return accountId.map { "\(Self.legacyTenantKey).\($0)" }
+    }
 
     private var savedTenant: Tenant? {
         get {
-            defaults.data(forKey: tenantKey).flatMap { try? JSONDecoder().decode(Tenant.self, from: $0) }
+            tenantKey.flatMap { defaults.data(forKey: $0) }
+                .flatMap { try? JSONDecoder().decode(Tenant.self, from: $0) }
         }
         set {
+            guard let tenantKey else { return }
             if let newValue, let data = try? JSONEncoder().encode(newValue) {
                 defaults.set(data, forKey: tenantKey)
             } else {
                 defaults.removeObject(forKey: tenantKey)
             }
         }
+    }
+
+    /// 1 アカウントだけのころに覚えていた会社を、そのアカウントのものにする。
+    private func migrateLegacyTenant(to id: String) {
+        guard let data = defaults.data(forKey: Self.legacyTenantKey) else { return }
+        let key = "\(Self.legacyTenantKey).\(id)"
+        if defaults.data(forKey: key) == nil { defaults.set(data, forKey: key) }
+        defaults.removeObject(forKey: Self.legacyTenantKey)
     }
 }

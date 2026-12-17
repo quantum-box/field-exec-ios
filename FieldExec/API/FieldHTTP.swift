@@ -30,9 +30,11 @@ protocol FieldHTTP: Sendable {
 }
 
 /// 本物の API。トークンが切れていたら 1 回だけ更新して読み直す。
+/// 作ったときのアカウントで読み続ける。途中でアカウントを替えても、前の画面の読み込みが別の人で走らない。
 struct LiveFieldHTTP: FieldHTTP {
     let baseURL: URL
     let sessionStore: SessionStore
+    let accountId: String
     var urlSession: URLSession = .shared
 
     func send(_ request: FieldRequest) async throws -> Data {
@@ -46,7 +48,7 @@ struct LiveFieldHTTP: FieldHTTP {
     private func attempt(_ request: FieldRequest, forceRefresh: Bool) async throws -> Data {
         let token: String
         do {
-            token = try await sessionStore.accessToken(forceRefresh: forceRefresh)
+            token = try await sessionStore.accessToken(for: accountId, forceRefresh: forceRefresh)
         } catch AuthError.network {
             throw FieldAPIError.network
         } catch {

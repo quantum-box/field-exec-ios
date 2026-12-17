@@ -12,6 +12,16 @@ private func client(_ http: FieldHTTP, expired: @escaping @MainActor () -> Void 
 
 private func now(_ ymd: String) -> Date { FieldDay.date(ymd: ymd)!.addingTimeInterval(9 * 3600) }
 
+/// 返事が届く前に、画面を離れたことにする API。
+private struct LateHTTP: FieldHTTP {
+    let leave: @MainActor @Sendable () -> Void
+
+    func send(_ request: FieldRequest) async throws -> Data {
+        await leave()
+        return Data("file".utf8)
+    }
+}
+
 @MainActor
 struct ReportTests {
     private func query(_ request: FieldRequest) -> [String: String] {
@@ -96,6 +106,17 @@ struct ReportTests {
         await model.openExcel()
         #expect(expired)
         files.clear()
+    }
+
+    @Test func 片付けたあとに届いたファイルは残さない() async {
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let http = LateHTTP { files.clear() }
+        let model = ReportFileModel(client: client(http), day: ReportDay(ymd: "2026-03-03", sales: nil), files: files)
+        await model.openExcel()
+        await model.readPDF()
+        #expect(model.excel == nil && model.excelFailure == nil && !model.readingExcel)
+        #expect(model.pdf == .loading)
+        #expect(!FileManager.default.fileExists(atPath: files.root.path))
     }
 
     @Test func 見本のPDFとExcelが開ける() throws {

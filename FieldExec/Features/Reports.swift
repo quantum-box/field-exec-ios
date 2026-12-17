@@ -166,7 +166,7 @@ final class ReportFileModel {
     private let files: ReportFiles
     private let day: ReportDay
 
-    init(client: FeatureClient, day: ReportDay, files: ReportFiles = ReportFiles()) {
+    init(client: FeatureClient, day: ReportDay, files: ReportFiles = .shared) {
         self.client = client
         self.day = day
         self.files = files
@@ -176,6 +176,8 @@ final class ReportFileModel {
         pdf = .loading
         do {
             pdf = .ready(try await read(.pdf))
+        } catch is CancellationError {
+            // 画面を離れたあとに届いた。
         } catch FieldAPIError.unauthorized {
             client.onSessionExpired()
         } catch {
@@ -189,6 +191,8 @@ final class ReportFileModel {
         defer { readingExcel = false }
         do {
             excel = try await read(.xlsx)
+        } catch is CancellationError {
+            // 画面を離れたあとに届いた。
         } catch FieldAPIError.unauthorized {
             client.onSessionExpired()
         } catch {
@@ -197,17 +201,29 @@ final class ReportFileModel {
     }
 
     private func read(_ format: ReportFormat) async throws -> URL {
+        let visit = files.visit
         let data = try await client.file(ReportsModel.path, [
             ("businessDate", day.ymd), ("format", format.rawValue),
         ])
+        // 待っている間に片付けていたら、届いたファイルを端末に置かない。
+        guard visit == files.visit else { throw CancellationError() }
         return try files.save(data, name: "店舗別日次PL_\(day.ymd).\(format.rawValue)")
     }
 }
 
 /// 共有や Excel に渡すための置き場所。会社の数字なので端末のロック中は読めないようにし、
 /// 一覧に戻ったとき・会社を替えたとき・サインアウトしたときに消す。
-struct ReportFiles: Sendable {
-    var root = URL.temporaryDirectory.appending(path: "reports", directoryHint: .isDirectory)
+@MainActor
+final class ReportFiles {
+    static let shared = ReportFiles()
+
+    let root: URL
+    /// 片付けるたびに変わる。読み始めたときと違えば、その読み込みはもう要らない。
+    private(set) var visit = 0
+
+    init(root: URL = .temporaryDirectory.appending(path: "reports", directoryHint: .isDirectory)) {
+        self.root = root
+    }
 
     func save(_ data: Data, name: String) throws -> URL {
         // 同じ日を開き直しても、前に共有したファイルを書き換えない。
@@ -219,6 +235,7 @@ struct ReportFiles: Sendable {
     }
 
     func clear() {
+        visit += 1
         try? FileManager.default.removeItem(at: root)
     }
 }

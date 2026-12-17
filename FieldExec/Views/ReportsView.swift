@@ -34,9 +34,9 @@ struct ReportsView: View {
             }
         }
         .onChange(of: opened) { _, opened in
-            if opened.isEmpty { ReportFiles().clear() }
+            if opened.isEmpty { ReportFiles.shared.clear() }
         }
-        .onDisappear { if opened.isEmpty { ReportFiles().clear() } }
+        .onDisappear { if opened.isEmpty { ReportFiles.shared.clear() } }
         .task { await model.refresh() }
     }
 

@@ -99,7 +99,7 @@ final class AppModel {
     }
 
     func switchTenant() {
-        ReportFiles().clear()
+        ReportFiles.shared.clear()
         phase = .choosingTenant
     }
 
@@ -109,7 +109,7 @@ final class AppModel {
     }
 
     private func leave() async {
-        ReportFiles().clear()
+        ReportFiles.shared.clear()
         savedTenant = nil
         email = nil
         if isDemo {

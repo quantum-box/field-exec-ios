@@ -39,11 +39,7 @@ struct TenantPickerView: View {
                     .buttonStyle(.bordered)
             }
         case let .ready(tenants) where tenants.isEmpty:
-            ContentUnavailableView(
-                "入れる会社がありません",
-                systemImage: "building.2",
-                description: Text("管理者に、この会社のメンバーに入れてもらってください。")
-            )
+            noTenants
         case let .ready(tenants):
             List(tenants) { tenant in
                 Button {
@@ -59,6 +55,26 @@ struct TenantPickerView: View {
                 }
             }
             .refreshable { await load() }
+        }
+    }
+
+    /// このアカウントで入れる会社がない。どのアカウントで見ているかを出し、ほかのアカウントに戻れるようにする。
+    private var noTenants: some View {
+        ContentUnavailableView {
+            Label("入れる会社がありません", systemImage: "building.2")
+        } description: {
+            if let email = app.email {
+                Text("\(email) は、まだどの会社のメンバーにも入っていません。管理者に、会社のメンバーに入れてもらってください。")
+            } else {
+                Text("管理者に、会社のメンバーに入れてもらってください。")
+            }
+        } actions: {
+            ForEach(app.accounts.filter { $0.id != app.accountId }) { account in
+                Button("\(account.email) に切り替える") { app.switchAccount(to: account.id) }
+                    .buttonStyle(.borderedProminent)
+            }
+            Button("もう一度読む") { Task { await load() } }
+                .buttonStyle(.bordered)
         }
     }
 

@@ -80,6 +80,52 @@ struct ReportTests {
         #expect(broken.sources == [.whole])
     }
 
+    @Test func 管理者が決めた日の並べ方と開く月を読む() async throws {
+        let http = StubHTTP()
+        http.bodies[FieldAPI.myDashboardsPath] = #"""
+        {"dashboards":[
+          {"id":"d1","name":"月次","cards":["table-1"],"tables":[{"id":"table-1","title":"売上","columns":[]}],
+           "reportDates":"monthEnd","openOn":"yesterday"},
+          {"id":"d2","name":"前月から","cards":["table-1"],"tables":[{"id":"table-1","title":"売上","columns":[]}],
+           "openOn":"lastMonthEnd"},
+          {"id":"d3","name":"知らない値","cards":["table-1"],"tables":[{"id":"table-1","title":"売上","columns":[]}],
+           "reportDates":"weekly"}
+        ]}
+        """#
+        let model = ReportSourcesModel(client: client(http))
+        await model.refresh()
+        let sources = try #require(model.sources)
+        #expect(sources[0].dates == .monthEnd)
+        #expect(sources[1].openOn == .lastMonthEnd)
+        #expect(sources[2].dates == .daily)
+    }
+
+    @Test func 月末だけなら締めた月から12か月分の月末を並べる() async {
+        let http = StubHTTP()
+        http.bodies[ReportsModel.path] = #"{"title":"日次PL","sites":[{"siteId":"a"}],"daily":[]}"#
+        let source = ReportSource(dashboardId: "exd_1", name: "月次", dates: .monthEnd)
+        let model = ReportsModel(client: client(http), source: source, now: { now("2026-03-04") })
+        await model.refresh()
+        #expect(model.periodLabel == "2025年3月〜2026年2月")
+        #expect(query(http.requests[0]) == ["businessDate": "2026-02-28", "dashboardId": "exd_1"])
+        guard case let .ready(days) = model.load else { Issue.record("並んでいない"); return }
+        #expect(days.count == 12)
+        #expect(days.first == ReportDay(ymd: "2026-02-28", sales: nil, monthly: true))
+        #expect(days.first?.label == "2026年2月")
+        #expect(days.last?.ymd == "2025-03-31")
+        // 先へは進まず、前へは 12 か月ずつ。
+        #expect(!model.hasNextMonth)
+        await model.show(monthsFromCurrent: -1)
+        #expect(model.periodLabel == "2024年3月〜2025年2月")
+    }
+
+    @Test func 前の月から開く() {
+        let source = ReportSource(dashboardId: "exd_1", name: "前月", openOn: .lastMonthEnd)
+        let model = ReportsModel(client: client(StubHTTP()), source: source, now: { now("2026-03-04") })
+        #expect(model.month.label == "2026年2月")
+        #expect(model.hasNextMonth)
+    }
+
     @Test func ダッシュボードのレポートはその名前で読みファイルにも付ける() async throws {
         let http = StubHTTP()
         http.bodies[ReportsModel.path] = #"{"title":"日次PL","sites":[{"siteId":"a"}],"daily":[]}"#

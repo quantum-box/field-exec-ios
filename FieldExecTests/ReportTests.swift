@@ -1,0 +1,129 @@
+import Foundation
+import PDFKit
+import Testing
+@testable import FieldExec
+
+private let tenant = TenantHeaders(operatorId: "op", platformId: "pf")
+
+@MainActor
+private func client(_ http: FieldHTTP, expired: @escaping @MainActor () -> Void = {}) -> FeatureClient {
+    FeatureClient(http: http, tenant: tenant, onSessionExpired: expired)
+}
+
+private func now(_ ymd: String) -> Date { FieldDay.date(ymd: ymd)!.addingTimeInterval(9 * 3600) }
+
+/// 返事が届く前に、画面を離れたことにする API。
+private struct LateHTTP: FieldHTTP {
+    let leave: @MainActor @Sendable () -> Void
+
+    func send(_ request: FieldRequest) async throws -> Data {
+        await leave()
+        return Data("file".utf8)
+    }
+}
+
+@MainActor
+struct ReportTests {
+    private func query(_ request: FieldRequest) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: request.query.map { ($0.name, $0.value ?? "") })
+    }
+
+    @Test func 終わった日だけを新しい順に並べる() {
+        let month = ReportMonth.latest(now: now("2026-03-04"))
+        #expect(month.days(now: now("2026-03-04")) == ["2026-03-03", "2026-03-02", "2026-03-01"])
+        // 1 日は昨日が前の月なので、前の月を出す。年をまたいでも同じ。
+        let newYear = ReportMonth.latest(now: now("2026-01-01"))
+        #expect(newYear.label == "2025年12月")
+        #expect(newYear.days(now: now("2026-01-01")).first == "2025-12-31")
+        #expect(newYear.adding(months: -10).days(now: now("2026-01-01")).count == 28)
+    }
+
+    @Test func 売上が入っていない日が分かる() async {
+        let http = StubHTTP()
+        http.bodies[ReportsModel.path] = #"""
+        {"title":"日次PL","sites":[{"siteId":"a"}],"daily":[
+          {"date":"2026-03-01","sales":120000},{"date":"2026-03-02","sales":null}]}
+        """#
+        let model = ReportsModel(client: client(http), now: { now("2026-03-04") })
+        await model.refresh()
+        #expect(model.title == "日次PL")
+        #expect(model.load == .ready([
+            ReportDay(ymd: "2026-03-03", sales: nil), ReportDay(ymd: "2026-03-02", sales: nil),
+            ReportDay(ymd: "2026-03-01", sales: 120_000),
+        ]))
+        #expect(query(http.requests[0]) == ["businessDate": "2026-03-03"])
+
+        // 先の月へは進まない。前の月は月末の日で読む。
+        await model.show(monthsFromCurrent: 1)
+        #expect(http.requests.count == 1)
+        await model.show(monthsFromCurrent: -1)
+        #expect(query(http.requests[1]) == ["businessDate": "2026-02-28"])
+        #expect(model.hasNextMonth)
+    }
+
+    @Test func 読めない理由を分けて出す() async {
+        let http = StubHTTP()
+        http.failures[ReportsModel.path] = .forbidden
+        let model = ReportsModel(client: client(http))
+        await model.refresh()
+        #expect(model.load == .problem(.forbidden))
+        http.failures = [:]
+        http.bodies[ReportsModel.path] = #"{"title":"日次PL","sites":[],"daily":[]}"#
+        await model.refresh()
+        #expect(model.load == .problem(.noStores))
+    }
+
+    @Test func 選んだ日のファイルを読み消すと残らない() async throws {
+        let http = StubHTTP()
+        http.bodies[ReportsModel.path] = "file"
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let model = ReportFileModel(client: client(http), day: ReportDay(ymd: "2026-03-03", sales: nil), files: files)
+        await model.readPDF()
+        await model.openExcel()
+        #expect(http.requests.map { query($0)["format"] } == ["pdf", "xlsx"])
+        #expect(http.requests.allSatisfy { $0.accept == "*/*" && query($0)["businessDate"] == "2026-03-03" })
+        let excel = try #require(model.excel)
+        #expect(excel.lastPathComponent == "店舗別日次PL_2026-03-03.xlsx")
+        #expect(try Data(contentsOf: excel) == Data("file".utf8))
+        files.clear()
+        #expect(!FileManager.default.fileExists(atPath: files.root.path))
+    }
+
+    @Test func Excelだけ読めなくてもPDFは残る() async {
+        let http = StubHTTP()
+        http.bodies[ReportsModel.path] = "file"
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        var expired = false
+        let model = ReportFileModel(
+            client: client(http, expired: { expired = true }), day: ReportDay(ymd: "2026-03-03", sales: nil), files: files
+        )
+        await model.readPDF()
+        http.failures[ReportsModel.path] = .network
+        await model.openExcel()
+        #expect(model.excelFailure != nil && model.excel == nil && !model.readingExcel)
+        if case .ready = model.pdf {} else { Issue.record("PDF が消えた") }
+        http.failures[ReportsModel.path] = .unauthorized
+        await model.openExcel()
+        #expect(expired)
+        files.clear()
+    }
+
+    @Test func 片付けたあとに届いたファイルは残さない() async {
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let http = LateHTTP { files.clear() }
+        let model = ReportFileModel(client: client(http), day: ReportDay(ymd: "2026-03-03", sales: nil), files: files)
+        await model.openExcel()
+        await model.readPDF()
+        #expect(model.excel == nil && model.excelFailure == nil && !model.readingExcel)
+        #expect(model.pdf == .loading)
+        #expect(!FileManager.default.fileExists(atPath: files.root.path))
+    }
+
+    @Test func 見本のPDFとExcelが開ける() throws {
+        let day = URLQueryItem(name: "businessDate", value: "2026-03-03")
+        let pdf = try DemoReport.answer([day, URLQueryItem(name: "format", value: "pdf")])
+        #expect(PDFDocument(data: pdf)?.pageCount == 1)
+        let excel = try DemoReport.answer([day, URLQueryItem(name: "format", value: "xlsx")])
+        #expect(excel.starts(with: Data("PK".utf8)))
+    }
+}

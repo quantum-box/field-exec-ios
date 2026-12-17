@@ -17,6 +17,7 @@ struct DemoFieldHTTP: FieldHTTP {
         if forbiddenPaths.contains(request.path) { throw FieldAPIError.forbidden }
         if let body = try await store.answer(request, now: Date()) { return body }
         if request.path == "/v1/storekit/orders" { return Self.orders(now: Date()) }
+        if request.path == ReportsModel.path { return try DemoReport.answer(request.query) }
         guard let body = Self.bodies[request.path] else { throw FieldAPIError.http(404) }
         return Data(body.utf8)
     }

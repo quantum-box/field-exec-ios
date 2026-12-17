@@ -59,6 +59,49 @@ struct ReportMonth: Equatable, Sendable {
     static func latest(now: Date) -> ReportMonth { ReportMonth(containing: yesterday(now)) }
 }
 
+/// レポートのもと。管理者が作ったダッシュボードの表か、店舗別の日次PLの全部の数字。
+struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
+    /// ダッシュボードの id。nil なら店舗別の日次PLの全部。
+    let dashboardId: String?
+    let name: String
+
+    var id: String { dashboardId ?? "store-daily-pl" }
+
+    static let whole = ReportSource(dashboardId: nil, name: "店舗別の日次PL")
+
+    /// API に足す条件。ダッシュボードなら、その店舗と表で作ってもらう。
+    var query: [(String, String)] { dashboardId.map { [("dashboardId", $0)] } ?? [] }
+
+    /// 表のあるダッシュボードを先に、最後に全部の数字を並べる。
+    static func list(_ dashboards: [ExecutiveDashboard]) -> [ReportSource] {
+        dashboards.filter(\.hasTables).map { ReportSource(dashboardId: $0.id, name: $0.name) } + [.whole]
+    }
+}
+
+/// 一覧に出すレポートのもとを読む。表のあるダッシュボードが無ければ、全部の数字だけ。
+@MainActor
+@Observable
+final class ReportSourcesModel {
+    private(set) var sources: [ReportSource]?
+    let client: FeatureClient
+
+    init(client: FeatureClient) {
+        self.client = client
+    }
+
+    func refresh() async {
+        do {
+            let data = try await client.file(FieldAPI.myDashboardsPath, [])
+            sources = ReportSource.list(try FieldAPI.decodeDashboards(data))
+        } catch FieldAPIError.unauthorized {
+            client.onSessionExpired()
+        } catch {
+            // ダッシュボードが読めなくても、全部の数字は見られる。
+            if sources == nil { sources = [.whole] }
+        }
+    }
+}
+
 enum ReportProblem: Equatable, Sendable {
     case forbidden
     case noStores
@@ -77,7 +120,7 @@ enum ReportProblem: Equatable, Sendable {
     }
 }
 
-/// 店舗別の日次PL。1 か月分の日付を並べ、押した日の PDF・Excel を読む。
+/// 1 か月分の日付を並べ、押した日の PDF・Excel を読む。
 @MainActor
 @Observable
 final class ReportsModel {
@@ -90,14 +133,17 @@ final class ReportsModel {
     nonisolated static let path = "/v1/erp/master-control/organization/reports/store-daily-pl"
 
     private(set) var load: Load = .loading
-    private(set) var title = "店舗別の日次PL"
+    private(set) var title: String
     private(set) var month: ReportMonth
     let client: FeatureClient
+    let source: ReportSource
     private let now: () -> Date
 
-    init(client: FeatureClient, now: @escaping () -> Date = Date.init) {
+    init(client: FeatureClient, source: ReportSource = .whole, now: @escaping () -> Date = Date.init) {
         self.client = client
+        self.source = source
         self.now = now
+        title = source.name
         month = .latest(now: now())
     }
 
@@ -126,10 +172,11 @@ final class ReportsModel {
         do {
             let report = try await client.get(Report.self, Self.path, [
                 ("businessDate", FieldDay.ymd(wanted.lastDay(now: now))),
-            ])
+            ] + source.query)
             // 待っている間に月を変えていたら、古い月の答えは捨てる。
             guard wanted == month else { return }
-            title = report.title.nilIfEmpty ?? title
+            // ダッシュボードは、管理者が付けた名前のまま出す。
+            if source.dashboardId == nil { title = report.title.nilIfEmpty ?? title }
             guard !report.sites.isEmpty else {
                 load = .problem(.noStores)
                 return
@@ -165,10 +212,12 @@ final class ReportFileModel {
     private let client: FeatureClient
     private let files: ReportFiles
     private let day: ReportDay
+    private let source: ReportSource
 
-    init(client: FeatureClient, day: ReportDay, files: ReportFiles = .shared) {
+    init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared) {
         self.client = client
         self.day = day
+        self.source = source
         self.files = files
     }
 
@@ -204,10 +253,17 @@ final class ReportFileModel {
         let visit = files.visit
         let data = try await client.file(ReportsModel.path, [
             ("businessDate", day.ymd), ("format", format.rawValue),
-        ])
+        ] + source.query)
         // 待っている間に片付けていたら、届いたファイルを端末に置かない。
         guard visit == files.visit else { throw CancellationError() }
-        return try files.save(data, name: "店舗別日次PL_\(day.ymd).\(format.rawValue)")
+        return try files.save(data, name: "\(Self.fileName(source.name))_\(day.ymd).\(format.rawValue)")
+    }
+
+    /// ファイル名に使えない文字を外す。
+    static func fileName(_ name: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:?*\"<>|").union(.controlCharacters)
+        let cleaned = name.components(separatedBy: bad).joined().trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "レポート" : cleaned
     }
 }
 

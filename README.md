@@ -11,7 +11,7 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
 | id | 画面 | できること |
 | --- | --- | --- |
 | `executive-dashboard` | ダッシュボード | 管理者が並べて共有した数字のカードを見る（Web 版の「ダッシュボード」と同じカード・同じ読み方） |
-| `reports` | レポート | 店舗別の日次PL を日ごとに PDF で見る。つまんで拡大し、Excel で開いたり、ほかの人に送ったりできる |
+| `reports` | レポート | 管理者が作ったダッシュボードの表と店舗別の日次PL を、日ごとに PDF で見る。つまんで拡大し、Excel で開いたり、ほかの人に送ったりできる |
 | `timecard` | 打刻 | 出勤・休憩・退勤を記録し、最近の記録を見る |
 | `my-shifts` | シフト | 自分のシフトを 2 週間分見る |
 | `work-reports` | 日報 | お店の日報を書いて提出する。送る前の入力は端末に残る |
@@ -81,7 +81,7 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 - `DecodingTests`：API の応答（ダッシュボード・会社の一覧・トークン）の読み方、PKCE、サインインの URL
 - `CardLoaderTests`：カードの組み立て（読む API と日付、まとめ読み、見る権限がないとき、読めなかったとき）と数字の見せ方
 - `FeatureTests`：出す画面の決まり方、打刻・シフト・予約・日報の動き
-- `ReportTests`：レポートの日付の並び、PDF・Excel の読み方と消し方
+- `ReportTests`：レポートに並べるダッシュボード、日付の並び、PDF・Excel の読み方と消し方
 - `SnapshotTests`：見本の数字で画面を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
 
 ## TestFlight で配る

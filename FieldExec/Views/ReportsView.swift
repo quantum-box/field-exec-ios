@@ -2,41 +2,93 @@ import PDFKit
 import QuickLook
 import SwiftUI
 
-/// 店舗別の日次PL を、いつもの PDF・Excel の形で見る画面。
+/// レポートのタブで開いた先。
+enum ReportRoute: Hashable {
+    case days(ReportSource)
+    case file(ReportSource, ReportDay)
+}
+
+/// 管理者が作ったダッシュボードの表と、店舗別の日次PLを、いつもの PDF・Excel の形で見る画面。
+/// 表のあるダッシュボードが無ければ、日付の一覧から始める。
 struct ReportsView: View {
-    @State private var model: ReportsModel
-    @State private var opened: [ReportDay] = []
+    @State private var sources: ReportSourcesModel
+    @State private var route: [ReportRoute] = []
     let tenant: Tenant
 
     init(tenant: Tenant, client: FeatureClient) {
         self.tenant = tenant
-        _model = State(initialValue: ReportsModel(client: client))
+        _sources = State(initialValue: ReportSourcesModel(client: client))
     }
 
     var body: some View {
-        NavigationStack(path: $opened) {
-            VStack(spacing: 0) {
-                monthBar
-                Group {
-                    switch model.load {
-                    case .loading: ProgressView("読み込み中…")
-                    case let .problem(problem): ProblemView(message: problem.message) { await model.refresh() }
-                    case let .ready(days): list(days)
-                    }
+        NavigationStack(path: $route) {
+            Group {
+                switch sources.sources {
+                case nil: ProgressView("読み込み中…")
+                case let list? where list == [.whole]: ReportDaysView(source: .whole, client: sources.client)
+                case let list?: picker(list)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("レポート")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { AccountMenu(tenant: tenant) }
-            .navigationDestination(for: ReportDay.self) { day in
-                ReportFileView(day: day, client: model.client)
+            .navigationDestination(for: ReportRoute.self) { route in
+                switch route {
+                case let .days(source):
+                    ReportDaysView(source: source, client: sources.client)
+                        .navigationTitle(source.name)
+                        .navigationBarTitleDisplayMode(.inline)
+                case let .file(source, day):
+                    ReportFileView(day: day, source: source, client: sources.client)
+                }
             }
         }
-        .onChange(of: opened) { _, opened in
-            if opened.isEmpty { ReportFiles.shared.clear() }
+        .onChange(of: route) { _, route in
+            // ファイルを見ていないときは、端末に残さない。
+            if case .file = route.last { return }
+            ReportFiles.shared.clear()
         }
-        .onDisappear { if opened.isEmpty { ReportFiles.shared.clear() } }
+        .onDisappear { ReportFiles.shared.clear() }
+        .task { await sources.refresh() }
+    }
+
+    private func picker(_ list: [ReportSource]) -> some View {
+        List {
+            Section {
+                ForEach(list) { source in
+                    NavigationLink(value: ReportRoute.days(source)) {
+                        Label(source.name, systemImage: source.dashboardId == nil ? "tablecells" : "doc.text")
+                    }
+                }
+            } footer: {
+                Text("管理者が作ったダッシュボードの表を、日ごとに PDF・Excel で見られます。")
+            }
+        }
+        .refreshable { await sources.refresh() }
+    }
+}
+
+/// 1 か月分の日付。押した日の PDF を開く。
+struct ReportDaysView: View {
+    @State private var model: ReportsModel
+
+    init(source: ReportSource, client: FeatureClient) {
+        _model = State(initialValue: ReportsModel(client: client, source: source))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            monthBar
+            Group {
+                switch model.load {
+                case .loading: ProgressView("読み込み中…")
+                case let .problem(problem): ProblemView(message: problem.message) { await model.refresh() }
+                case let .ready(days): list(days)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
         .task { await model.refresh() }
     }
 
@@ -60,9 +112,10 @@ struct ReportsView: View {
 
     private func list(_ days: [ReportDay]) -> some View {
         List {
-            Section(model.title) {
+            // ダッシュボードは上の題に名前が出ているので、見出しは全部の数字のときだけ。
+            Section(model.source.dashboardId == nil ? model.title : "") {
                 ForEach(days) { day in
-                    NavigationLink(value: day) { ReportDayRow(day: day) }
+                    NavigationLink(value: ReportRoute.file(model.source, day)) { ReportDayRow(day: day) }
                 }
             }
         }
@@ -93,9 +146,9 @@ struct ReportFileView: View {
     @State private var model: ReportFileModel
     let day: ReportDay
 
-    init(day: ReportDay, client: FeatureClient) {
+    init(day: ReportDay, source: ReportSource = .whole, client: FeatureClient) {
         self.day = day
-        _model = State(initialValue: ReportFileModel(client: client, day: day))
+        _model = State(initialValue: ReportFileModel(client: client, day: day, source: source))
     }
 
     var body: some View {

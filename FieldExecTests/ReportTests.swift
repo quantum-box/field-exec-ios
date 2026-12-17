@@ -61,6 +61,46 @@ struct ReportTests {
         #expect(model.hasNextMonth)
     }
 
+    @Test func 表のあるダッシュボードだけをレポートに並べ最後に全部の数字を置く() async throws {
+        let http = StubHTTP()
+        http.bodies[FieldAPI.myDashboardsPath] = #"""
+        {"dashboards":[
+          {"id":"d1","name":"毎朝の数字","cards":["sales","table-1"],"tables":[{"id":"table-1","title":"売上","columns":[]}]},
+          {"id":"d2","name":"カードだけ","cards":["sales"]},
+          {"id":"d3","name":"店長用","cards":["table-1"],"tables":[{"id":"table-1","title":"FL","columns":[]}]}
+        ]}
+        """#
+        let model = ReportSourcesModel(client: client(http))
+        await model.refresh()
+        #expect(model.sources?.map(\.name) == ["毎朝の数字", "店長用", "店舗別の日次PL"])
+
+        // ダッシュボードが読めなくても、全部の数字は見られる。
+        let broken = ReportSourcesModel(client: client(StubHTTP()))
+        await broken.refresh()
+        #expect(broken.sources == [.whole])
+    }
+
+    @Test func ダッシュボードのレポートはその名前で読みファイルにも付ける() async throws {
+        let http = StubHTTP()
+        http.bodies[ReportsModel.path] = #"{"title":"日次PL","sites":[{"siteId":"a"}],"daily":[]}"#
+        let source = ReportSource(dashboardId: "exd_1", name: "店長/用")
+        let model = ReportsModel(client: client(http), source: source, now: { now("2026-03-04") })
+        await model.refresh()
+        #expect(model.title == "店長/用")
+        #expect(query(http.requests[0]) == ["businessDate": "2026-03-03", "dashboardId": "exd_1"])
+
+        http.bodies[ReportsModel.path] = "file"
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let file = ReportFileModel(
+            client: client(http), day: ReportDay(ymd: "2026-03-03", sales: nil), source: source, files: files
+        )
+        await file.readPDF()
+        guard case let .ready(url) = file.pdf else { Issue.record("PDF を読めていない"); return }
+        #expect(url.lastPathComponent == "店長用_2026-03-03.pdf")
+        #expect(query(http.requests[1]) == ["businessDate": "2026-03-03", "format": "pdf", "dashboardId": "exd_1"])
+        files.clear()
+    }
+
     @Test func 読めない理由を分けて出す() async {
         let http = StubHTTP()
         http.failures[ReportsModel.path] = .forbidden
@@ -83,7 +123,7 @@ struct ReportTests {
         #expect(http.requests.map { query($0)["format"] } == ["pdf", "xlsx"])
         #expect(http.requests.allSatisfy { $0.accept == "*/*" && query($0)["businessDate"] == "2026-03-03" })
         let excel = try #require(model.excel)
-        #expect(excel.lastPathComponent == "店舗別日次PL_2026-03-03.xlsx")
+        #expect(excel.lastPathComponent == "店舗別の日次PL_2026-03-03.xlsx")
         #expect(try Data(contentsOf: excel) == Data("file".utf8))
         files.clear()
         #expect(!FileManager.default.fileExists(atPath: files.root.path))

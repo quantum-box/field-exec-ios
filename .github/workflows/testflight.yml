@@ -33,6 +33,9 @@ jobs:
       FIELD_API_HOST: ${{ secrets.FIELD_API_HOST }}
       FIELD_LIST_OPERATOR_ID: ${{ secrets.FIELD_LIST_OPERATOR_ID }}
       FIELD_PLATFORM_ID: ${{ secrets.FIELD_PLATFORM_ID }}
+      # 検証環境の会社も一覧に出すための値。無ければ本番の会社だけになる。
+      FIELD_SANDBOX_LIST_OPERATOR_ID: ${{ secrets.FIELD_SANDBOX_LIST_OPERATOR_ID }}
+      FIELD_SANDBOX_PLATFORM_ID: ${{ secrets.FIELD_SANDBOX_PLATFORM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
@@ -54,7 +57,8 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           for name in APP_BUNDLE_ID APP_DEVELOPMENT_TEAM COGNITO_DOMAIN COGNITO_CLIENT_ID COGNITO_REDIRECT_SCHEME \
-            FIELD_API_HOST FIELD_LIST_OPERATOR_ID FIELD_PLATFORM_ID; do
+            FIELD_API_HOST FIELD_LIST_OPERATOR_ID FIELD_PLATFORM_ID \
+            FIELD_SANDBOX_LIST_OPERATOR_ID FIELD_SANDBOX_PLATFORM_ID; do
             printf '%s = %s\n' "$name" "${!name}"
           done > Config/Config.xcconfig
           (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc.p8")

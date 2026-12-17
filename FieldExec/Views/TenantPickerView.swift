@@ -39,18 +39,21 @@ struct TenantPickerView: View {
                     .buttonStyle(.bordered)
             }
         case let .ready(tenants) where tenants.isEmpty:
-            ContentUnavailableView(
-                "入れる会社がありません",
-                systemImage: "building.2",
-                description: Text("管理者に、この会社のメンバーに入れてもらってください。")
-            )
+            noTenants
         case let .ready(tenants):
             List(tenants) { tenant in
                 Button {
                     app.choose(tenant)
                 } label: {
                     HStack {
-                        Text(tenant.name).foregroundStyle(.primary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tenant.name).foregroundStyle(.primary)
+                            if tenant.isSandbox {
+                                Text("検証環境")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
@@ -62,10 +65,30 @@ struct TenantPickerView: View {
         }
     }
 
+    /// このアカウントで入れる会社がない。どのアカウントで見ているかを出し、ほかのアカウントに戻れるようにする。
+    private var noTenants: some View {
+        ContentUnavailableView {
+            Label("入れる会社がありません", systemImage: "building.2")
+        } description: {
+            if let email = app.email {
+                Text("\(email) は、まだどの会社のメンバーにも入っていません。管理者に、会社のメンバーに入れてもらってください。")
+            } else {
+                Text("管理者に、会社のメンバーに入れてもらってください。")
+            }
+        } actions: {
+            ForEach(app.accounts.filter { $0.id != app.accountId }) { account in
+                Button("\(account.email) に切り替える") { app.switchAccount(to: account.id) }
+                    .buttonStyle(.borderedProminent)
+            }
+            Button("もう一度読む") { Task { await load() } }
+                .buttonStyle(.bordered)
+        }
+    }
+
     private func load() async {
         if case .ready = state {} else { state = .loading }
         do {
-            let tenants = try await FieldAPI(http: app.http).listTenants(listHeaders: app.listHeaders)
+            let tenants = try await FieldAPI(http: app.http).listTenants(from: app.tenantListSources)
             state = .ready(tenants)
         } catch FieldAPIError.unauthorized {
             app.sessionExpired()

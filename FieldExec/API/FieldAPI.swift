@@ -5,10 +5,26 @@ struct Tenant: Codable, Sendable, Equatable, Identifiable, Hashable {
     var id: String
     var name: String
     var platformId: String?
+    /// どの環境の一覧から来たか。前の版で覚えた会社には無いので nil は本番として扱う。
+    var environment: TenantEnvironment?
 
     func headers(defaultPlatformId: String) -> TenantHeaders {
         TenantHeaders(operatorId: id, platformId: platformId ?? defaultPlatformId)
     }
+
+    var isSandbox: Bool { environment == .sandbox }
+}
+
+/// 会社のいる環境。Web 版と同じく、本番と検証環境の両方から会社を集める。
+enum TenantEnvironment: String, Codable, Sendable, Hashable {
+    case production
+    case sandbox
+}
+
+/// 会社の一覧を読みに行く先。
+struct TenantListSource: Sendable, Equatable {
+    var environment: TenantEnvironment
+    var headers: TenantHeaders
 }
 
 /// 管理者が作って、この人に共有したダッシュボード。
@@ -70,6 +86,40 @@ struct FieldAPI: Sendable {
             tenant: listHeaders
         ))
         return try Self.decodeTenants(data)
+    }
+
+    /// 本番と検証環境の会社をまとめて読む（Web 版と同じ）。
+    /// 片方だけ読めなかったときは、読めた方を出す。全部だめなら最初の失敗を返す。
+    func listTenants(from sources: [TenantListSource]) async throws -> [Tenant] {
+        let results = await withTaskGroup(of: (Int, Result<[Tenant], Error>).self) { group in
+            for (index, source) in sources.enumerated() {
+                group.addTask {
+                    do {
+                        let tenants = try await listTenants(listHeaders: source.headers).map {
+                            var tenant = $0
+                            // 一覧に platformId が無い会社は、読みに行った環境のものを使う。
+                            tenant.platformId = tenant.platformId ?? source.headers.platformId
+                            tenant.environment = source.environment
+                            return tenant
+                        }
+                        return (index, .success(tenants))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            var collected: [(Int, Result<[Tenant], Error>)] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        // サインインが切れていたら、ほかが読めても入り直してもらう。
+        for case let .failure(error) in results where (error as? FieldAPIError) == .unauthorized {
+            throw error
+        }
+        let lists = results.compactMap { try? $0.get() }
+        if lists.isEmpty, case let .failure(error)? = results.first { throw error }
+        var seen = Set<String>()
+        return lists.joined().filter { seen.insert($0.id).inserted }
     }
 
     static func decodeTenants(_ data: Data) throws -> [Tenant] {

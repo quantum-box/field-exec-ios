@@ -24,3 +24,6 @@ FIELD_API_HOST =
 // 会社の一覧を読むときに付けるテナント ID
 FIELD_LIST_OPERATOR_ID =
 FIELD_PLATFORM_ID =
+// 検証環境の会社も一覧に出すときのテナント ID（空なら本番の会社だけ。Web 版は両方を出す）
+FIELD_SANDBOX_LIST_OPERATOR_ID =
+FIELD_SANDBOX_PLATFORM_ID =

@@ -17,6 +17,8 @@ struct ExecutiveDashboard: Sendable, Equatable, Identifiable {
     var name: String
     /// アプリが知っているカードだけ。知らない id は外してある。
     var cards: [ExecutiveCardID]
+    /// 表があるか。表のあるダッシュボードは、レポートとして PDF・Excel にできる。
+    var hasTables = false
 }
 
 enum FieldJSON {
@@ -85,11 +87,18 @@ struct FieldAPI: Sendable {
                 let id: String
                 let name: String
                 let cards: [String]
+                struct Table: Decodable { let id: String }
+                let tables: [Table]?
             }
             let dashboards: [Dashboard]
         }
         return try FieldJSON.decode(Raw.self, from: data).dashboards.map {
-            ExecutiveDashboard(id: $0.id, name: $0.name, cards: ExecutiveCardID.known($0.cards))
+            ExecutiveDashboard(
+                id: $0.id,
+                name: $0.name,
+                cards: ExecutiveCardID.known($0.cards),
+                hasTables: !($0.tables ?? []).isEmpty
+            )
         }
     }
 }

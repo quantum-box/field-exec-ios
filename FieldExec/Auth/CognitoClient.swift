@@ -76,14 +76,16 @@ struct CognitoTokenClient: Sendable {
 final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var current: ASWebAuthenticationSession?
 
-    func signIn(config: AppConfig) async throws -> TokenSet {
+    /// fresh を true にすると、ブラウザに残ったサインインを使わずに、メールアドレスから入れ直してもらう。
+    /// アカウントを足すときに使う（そのままだと、いまの人でまた入ってしまう）。
+    func signIn(config: AppConfig, fresh: Bool = false) async throws -> TokenSet {
         let pkce = PKCE.make()
         let state = PKCE.randomURLSafe(byteCount: 16)
         guard config.isComplete,
               let url = config.authorizeURL(state: state, codeChallenge: pkce.challenge)
         else { throw AuthError.notConfigured }
 
-        let callback = try await open(url: url, scheme: config.cognitoRedirectScheme)
+        let callback = try await open(url: url, scheme: config.cognitoRedirectScheme, ephemeral: fresh)
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func item(_ name: String) -> String? { items.first { $0.name == name }?.value }
         guard item("state") == state else { throw AuthError.stateMismatch }
@@ -92,7 +94,7 @@ final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding
         return try await CognitoTokenClient(config: config).exchange(code: code, verifier: pkce.verifier)
     }
 
-    private func open(url: URL, scheme: String) async throws -> URL {
+    private func open(url: URL, scheme: String, ephemeral: Bool) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             let handler: ASWebAuthenticationSession.CompletionHandler = { callback, error in
                 if let callback {
@@ -115,6 +117,7 @@ final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding
                 )
             }
             session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = ephemeral
             current = session
             if !session.start() {
                 continuation.resume(throwing: AuthError.network)
@@ -130,56 +133,3 @@ final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding
     }
 }
 
-/// いまのトークンを持ち、切れていたら更新する。並んで呼ばれても更新は 1 回にする。
-actor SessionStore {
-    private let keychain: KeychainStore
-    private let client: CognitoTokenClient?
-    private var tokens: TokenSet?
-    private var refreshing: Task<TokenSet, Error>?
-
-    init(config: AppConfig, keychain: KeychainStore = KeychainStore()) {
-        self.keychain = keychain
-        self.client = config.isComplete ? CognitoTokenClient(config: config) : nil
-        self.tokens = keychain.load()
-    }
-
-    var current: TokenSet? { tokens }
-
-    func store(_ tokens: TokenSet) {
-        self.tokens = tokens
-        keychain.save(tokens)
-    }
-
-    func accessToken(forceRefresh: Bool = false) async throws -> String {
-        guard let tokens else { throw AuthError.signedOut }
-        if !forceRefresh && !tokens.isExpired() { return tokens.accessToken }
-        return try await refresh(tokens).accessToken
-    }
-
-    private func refresh(_ old: TokenSet) async throws -> TokenSet {
-        if let refreshing { return try await refreshing.value }
-        guard let client else { throw AuthError.notConfigured }
-        let task = Task { try await client.refresh(old) }
-        refreshing = task
-        defer { refreshing = nil }
-        do {
-            let next = try await task.value
-            store(next)
-            return next
-        } catch AuthError.rejected {
-            // refresh token が使えない。もう一度サインインしてもらう。
-            clear()
-            throw AuthError.signedOut
-        }
-    }
-
-    func signOut() async {
-        if let tokens, let client { await client.revoke(tokens) }
-        clear()
-    }
-
-    private func clear() {
-        tokens = nil
-        keychain.delete()
-    }
-}

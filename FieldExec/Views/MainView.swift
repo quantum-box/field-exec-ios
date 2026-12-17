@@ -139,20 +139,62 @@ struct AccountMenu: ToolbarContent {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Section {
-                    Text(tenant.name)
-                    if let email = app.email { Text(email) }
+            AccountMenuButton(tenant: tenant)
+        }
+    }
+}
+
+/// 右上の人のマーク。いまの会社と人、アカウントの切り替え・追加、会社の切り替え、サインアウト。
+/// 会社を選ぶ画面と、会社を選んだあとのどの画面でも、これ 1 つを使う。
+struct AccountMenuButton: View {
+    @Environment(AppModel.self) private var app
+    /// 会社を選ぶ前なら nil。
+    let tenant: Tenant?
+
+    var body: some View {
+        Menu {
+            Section {
+                if let tenant { Text(tenant.name) }
+                if let email = app.email { Text(email) }
+            }
+            if !app.isDemo {
+                Section("アカウント") {
+                    ForEach(app.accounts) { account in
+                        Button {
+                            app.switchAccount(to: account.id)
+                        } label: {
+                            if account.id == app.accountId {
+                                Label(account.email, systemImage: "checkmark")
+                            } else {
+                                Text(account.email)
+                            }
+                        }
+                        .disabled(account.id == app.accountId)
+                    }
+                    Button("アカウントを追加", systemImage: "person.crop.circle.badge.plus") {
+                        Task { await app.signIn(adding: true) }
+                    }
+                    .disabled(app.signingIn)
                 }
-                Button("会社を切り替える", systemImage: "building.2") { app.switchTenant() }
-                Button("サインアウト", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+            }
+            Section {
+                if tenant != nil {
+                    Button("会社を切り替える", systemImage: "building.2") { app.switchTenant() }
+                }
+                Button(signOutTitle, systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                     Task { await app.signOut() }
                 }
-            } label: {
-                Image(systemName: "person.crop.circle")
-                    .accessibilityLabel("アカウント")
             }
+        } label: {
+            Image(systemName: app.accounts.count > 1 ? "person.2.circle" : "person.crop.circle")
+                .accessibilityLabel("アカウント")
         }
+    }
+
+    /// アカウントが 2 つ以上あるときは、どれから出るのかを書く。
+    private var signOutTitle: String {
+        guard app.accounts.count > 1, let email = app.email else { return "サインアウト" }
+        return "\(email) からサインアウト"
     }
 }
 

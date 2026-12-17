@@ -17,7 +17,7 @@ struct TenantPickerView: View {
                 .navigationTitle("会社を選ぶ")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("サインアウト") { Task { await app.signOut() } }
+                        AccountMenuButton(tenant: nil)
                     }
                 }
         }

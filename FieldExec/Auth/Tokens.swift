@@ -13,7 +13,12 @@ struct TokenSet: Codable, Sendable, Equatable {
     }
 
     /// ID トークンに書かれたメールアドレス（画面に出すだけ。検証はしない）。
-    var email: String? {
+    var email: String? { claim("email") }
+
+    /// ID トークンに書かれた人の ID（Cognito の sub）。アカウントを見分けるのに使う。
+    var subject: String? { claim("sub") }
+
+    private func claim(_ name: String) -> String? {
         let parts = idToken.split(separator: ".")
         guard parts.count >= 2 else { return nil }
         var payload = String(parts[1])
@@ -23,7 +28,7 @@ struct TokenSet: Codable, Sendable, Equatable {
         guard let data = Data(base64Encoded: payload),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
-        return object["email"] as? String
+        return object[name] as? String
     }
 }
 

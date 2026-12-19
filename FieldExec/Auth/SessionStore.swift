@@ -4,6 +4,8 @@ import Foundation
 struct Account: Sendable, Equatable, Identifiable, Hashable {
     let id: String
     var email: String
+    /// 登録なしで試せるデモのアカウント。
+    var isPublicDemo = false
 }
 
 /// サインインした人ごとのトークンを持ち、切れていたら更新する。
@@ -15,12 +17,14 @@ actor SessionStore {
 
     private let vault: TokenVault
     private let client: CognitoTokenClient?
+    private let demo: (any DemoSigningIn)?
     private var sessions: [String: TokenSet]
     private var refreshing: [String: Task<TokenSet, Error>] = [:]
 
-    init(config: AppConfig, vault: TokenVault = KeychainStore()) {
+    init(config: AppConfig, vault: TokenVault = KeychainStore(), demo: (any DemoSigningIn)? = nil) {
         self.vault = vault
         self.client = config.isComplete ? CognitoTokenClient(config: config) : nil
+        self.demo = demo ?? config.apiBaseURL.map { PublicDemoClient(baseURL: $0) }
         var loaded = vault.loadAll()
         if let legacy = loaded.removeValue(forKey: Self.legacyName) {
             if let id = legacy.subject {
@@ -35,7 +39,7 @@ actor SessionStore {
     /// 持っているアカウント。メールアドレスの順。
     var accounts: [Account] {
         sessions
-            .map { Account(id: $0.key, email: $0.value.email ?? "") }
+            .map { Account(id: $0.key, email: $0.value.email ?? "", isPublicDemo: $0.value.isPublicDemo) }
             .sorted { ($0.email, $0.id) < ($1.email, $1.id) }
     }
 
@@ -56,8 +60,22 @@ actor SessionStore {
 
     private func refresh(_ old: TokenSet, for id: String) async throws -> TokenSet {
         if let running = refreshing[id] { return try await running.value }
-        guard let client else { throw AuthError.notConfigured }
-        let task = Task { try await client.refresh(old) }
+        let task: Task<TokenSet, Error>
+        if old.isPublicDemo {
+            // デモのトークンは更新できないので、デモの入口からもう一度受け取る。
+            guard let demo else { throw AuthError.notConfigured }
+            task = Task {
+                do {
+                    return try await demo.signIn()
+                } catch AuthError.busy {
+                    // 混んでいるだけ。サインアウトさせず、つながらなかったときと同じにする。
+                    throw AuthError.network
+                }
+            }
+        } else {
+            guard let client else { throw AuthError.notConfigured }
+            task = Task { try await client.refresh(old) }
+        }
         refreshing[id] = task
         defer { refreshing[id] = nil }
         do {
@@ -74,7 +92,8 @@ actor SessionStore {
 
     /// このアカウントだけサインアウトする。ほかのアカウントはそのまま残る。
     func signOut(_ id: String) async {
-        if let tokens = sessions[id], let client { await client.revoke(tokens) }
+        // デモのトークンはアプリの窓口のものではないので、取り消しは送らない。
+        if let tokens = sessions[id], !tokens.isPublicDemo, let client { await client.revoke(tokens) }
         remove(id)
     }
 

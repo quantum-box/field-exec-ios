@@ -11,7 +11,7 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
 | id | 画面 | できること |
 | --- | --- | --- |
 | `executive-dashboard` | ダッシュボード | 管理者が並べて共有した数字のカードを見る（Web 版の「ダッシュボード」と同じカード・同じ読み方） |
-| `reports` | レポート | 管理者が作ったダッシュボードの表と店舗別の日次PL を、日ごとに PDF で見る。つまんで拡大し、Excel で開いたり、ほかの人に送ったりできる |
+| `reports` | レポート | 店舗別の日次PL を、日ごとにスマホで読みやすい表で見る（売上・FL・利益を切り替え、会社の合計と店ごとの数字）。PDF にも切り替えられ、つまんで拡大し、Excel で開いたり、ほかの人に送ったりできる。管理者が作ったダッシュボードの表は PDF で見る |
 | `timecard` | 打刻 | 出勤・休憩・退勤を記録し、最近の記録を見る |
 | `my-shifts` | シフト | 自分のシフトを 2 週間分見る |
 | `work-reports` | 日報 | お店の日報を書いて提出する。送る前の入力は端末に残る |
@@ -27,6 +27,28 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
 画面を足すときは、`AppFeature` に id を足し、`MainView` に画面をつなぎ、Field の API と管理画面にも同じ id を足します。
 
 サインインは Cognito のマネージドログイン（ASWebAuthenticationSession + PKCE）です。トークンは Keychain に入れます。
+
+### デモの会社で試す
+
+サインインの画面の「デモの会社で試す」を押すと、登録もパスワードもなしで、架空の飲食店の会社「ひだまりダイニング」（7 店舗）の本物の画面に入れます。Web 版のガイドにある「デモで試す」と同じデモのアカウントです。
+
+- Field の API（`POST /v1/public/demo/login`）がデモのアカウントのトークンを渡します。パスワードはアプリに来ません。
+- デモのアカウントが入れるのは、検証環境のデモの会社だけです。入ったら「ひだまりダイニング」をそのまま開きます。ほかのデモの会社は、右上の「会社を切り替える」から選べます。
+- デモのトークンはアプリのサインインとは別の窓口のものなので、更新できません。切れたら、同じ入口からもう一度受け取ります。
+- 会社の一覧に検証環境を出す設定（`FIELD_SANDBOX_LIST_OPERATOR_ID` / `FIELD_SANDBOX_PLATFORM_ID`）がないと、デモの会社が一覧に出ません。
+- 出る画面は、デモの会社の管理者が「スマホアプリ」の設定で決めたものです。
+- デモの入口が混んでいるときは「少し待ってから」と出します。使っている途中でトークンをもらい直せなかったときは、サインアウトさせず、つながらなかったときと同じに扱います。
+- デモのアカウントがこの端末に残っていれば、ボタンは出さず「この端末のアカウント」から入ります。
+
+### 集計が届いたときの通知
+
+管理者が Field の「日次速報の配信」で、配信の方法に「スマホアプリ」を選んで人を宛先にすると、その日の集計が届いたときに、その人の iPhone に通知が届きます。押すと、その会社の「レポート」でその日の店舗別の日次PLを開きます。
+
+- 通知を許すかは、レポートかダッシュボードが出る人に、会社を開いたときに 1 回だけ聞きます。
+- 許したら、端末の宛先を「アカウント × 会社」ごとに Field に知らせます（`PUT /v1/field/me/mobile-app/push-devices/{宛先}`）。サインアウトすると、その人の分を外します（`DELETE` 同じ所）。
+- 通知を使っていない会社（API が 403 を返す）では、何もしません。
+- 開発のビルドは APNs の sandbox、TestFlight と App Store のビルドは production に送ってもらいます。
+- 通知が開く会社にいまのアカウントで入れないときは、入れるほかのアカウントに切り替えて開きます。レポートが出ない人には、会社を開くだけです。
 
 ### いくつものアカウント
 
@@ -68,7 +90,7 @@ TACHYON Field の仕事を iPhone でするためのアプリです。**使う�
    | `FIELD_LIST_OPERATOR_ID` / `FIELD_PLATFORM_ID` | 会社の一覧を読むときに付けるテナント ID |
    | `FIELD_SANDBOX_LIST_OPERATOR_ID` / `FIELD_SANDBOX_PLATFORM_ID` | 検証環境の会社も一覧に出すときのテナント ID（Web 版と同じ値）。空なら本番の会社だけを出す |
 
-設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、架空の会社を開けます。「テスト商事株式会社」は 6 つの画面が全部、「見本食堂合同会社」は打刻・シフト・日報だけが出ます。
+設定が足りないままビルドすると、アプリは「設定が足りません」と足りない名前を出します。そこから「見本の数字で試す」で、通信なしで架空の会社を開けます。「テスト商事株式会社」は 6 つの画面が全部、「見本食堂合同会社」は打刻・シフト・日報だけが出ます。
 
 ## ビルドと実行
 
@@ -81,7 +103,7 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 
 ### 見本の数字で動かす
 
-サインインなしで画面を確かめるときは、起動引数に `-FieldExecDemo YES` を付けます（Xcode のスキームの Arguments、または `xcrun simctl launch <端末> <アプリの ID> -FieldExecDemo YES`）。Debug ビルドではサインイン画面の「見本の数字で試す」からも開けます。見本の会社名・店名・数字はすべて架空です。
+サインインなしで画面を確かめるときは、起動引数に `-FieldExecDemo YES` を付けます（Xcode のスキームの Arguments、または `xcrun simctl launch <端末> <アプリの ID> -FieldExecDemo YES`）。Debug ビルドではサインイン画面の「見本の数字で試す（通信なし）」からも開けます。本物の API で試すときは「デモの会社で試す」を使います。見本の会社名・店名・数字はすべて架空です。
 
 ## テスト
 
@@ -94,7 +116,8 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 - `CardLoaderTests`：カードの組み立て（読む API と日付、まとめ読み、見る権限がないとき、読めなかったとき）と数字の見せ方
 - `FeatureTests`：出す画面の決まり方、打刻・シフト・予約・日報の動き
 - `ReportTests`：レポートに並べるダッシュボード、日付の並び、PDF・Excel の読み方と消し方
-- `SnapshotTests`：見本の数字で画面を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
+- `StoreDailyPlTests`：店舗別の日次PLの表の読み方と見せ方（未入力・率・差）、デモの入口のトークン、通知から開く所
+- `SnapshotTests`：見本の数字で、ダッシュボードと店舗別の日次PLの表（売上・FL・利益）を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
 
 ## TestFlight で配る
 
@@ -110,7 +133,8 @@ main に入るたびに GitHub Actions の `testflight` がビルドして上げ
    scripts/set-testflight-secrets.sh <AuthKey_XXXX.p8 の場所>
    ```
 
-4. Actions の `testflight` を手で動かします。終わったら、App Store Connect の「TestFlight」で配る人を足します。
+4. Apple Developer の「Identifiers」で、アプリの ID の「Push Notifications」を有効にし、「Keys」で APNs の鍵（`.p8`）を作ります。鍵は Field の API に登録します（このリポジトリには入れません）。通知の権限は `Config/FieldExec.entitlements` にあり、署名なしのアーカイブにはワークフローで付けます。
+5. Actions の `testflight` を手で動かします。終わったら、App Store Connect の「TestFlight」で配る人を足します。
 
 ## つくり
 
@@ -118,8 +142,8 @@ Xcode のターゲット名とフォルダ名は、最初の名前の `FieldExec
 
 | 場所 | 中身 |
 | --- | --- |
-| `FieldExec/App` | 設定の読み込み（`AppConfig`）、アプリの状態（`AppModel`）、画面の種類（`AppFeature`）、出す画面の読み込み（`FeaturesModel`）、ダッシュボードの状態（`DashboardModel`） |
-| `FieldExec/Auth` | サインイン（`WebSignIn`）、トークンの更新（`SessionStore`）、Keychain |
+| `FieldExec/App` | 設定の読み込み（`AppConfig`）、アプリの状態（`AppModel`）、画面の種類（`AppFeature`）、出す画面の読み込み（`FeaturesModel`）、ダッシュボードの状態（`DashboardModel`）、通知（`PushCenter`・`AppDelegate`） |
+| `FieldExec/Auth` | サインイン（`WebSignIn`）、デモの入口（`PublicDemoClient`）、トークンの更新（`SessionStore`）、Keychain |
 | `FieldExec/API` | API への出入り口（`FieldHTTP`）と応答の形 |
 | `FieldExec/Features` | 打刻・シフト・日報・予約・レポートの読み書き |
 | `FieldExec/Cards` | カードの定義・数字の読み方（`ExecutiveCardLoader`）・見せ方 |
@@ -133,6 +157,9 @@ Xcode のターゲット名とフォルダ名は、最初の名前の `FieldExec
 - `GET /v1/erp/hrm/me/shifts`：自分のシフト
 - `GET /v1/erp/work-reports/sites`・`/entry`、`POST /v1/erp/work-reports`：日報
 - `GET /v1/field/me/executive-dashboards`：自分に共有されたダッシュボード
+- `GET /v1/erp/master-control/organization/reports/store-daily-pl`：店舗別の日次PL（JSON で表、`format=pdf` / `xlsx` でファイル）
+- `PUT` / `DELETE /v1/field/me/mobile-app/push-devices/{宛先}`：通知の宛先を知らせる・外す
+- `POST /v1/public/demo/login`：デモのアカウントのトークン（トークンもヘッダーも付けない）
 - `GET /v1/erp/sales-dashboard`：売上・未入金の請求
 - `GET /v1/erp/profit-summary`：粗利・粗利率
 - `GET /v1/erp/reconciliation/daily-balances`：今日の口座残高

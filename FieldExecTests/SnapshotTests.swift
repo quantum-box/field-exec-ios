@@ -40,4 +40,37 @@ struct SnapshotTests {
             try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
         }
     }
+
+    @Test func 見本の数字で店舗別の日次PLの表を描く() async throws {
+        let http = DemoFieldHTTP()
+        let data = try await http.send(FieldRequest(
+            path: ReportsModel.path, query: [URLQueryItem(name: "businessDate", value: "2026-03-15")],
+            tenant: DemoFieldHTTP.headers
+        ))
+        let report = try FieldJSON.decode(StoreDailyPl.self, from: data)
+        let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? NSTemporaryDirectory()
+        for (block, scheme) in [(PlBlock.sales, ColorScheme.light), (.fl, .light), (.profit, .dark)] {
+            // List は ImageRenderer では描けないので、画面に置いて写す。
+            let view = NavigationStack {
+                StoreDailyPlTable(report: report, block: .constant(block))
+                    .navigationTitle("3月15日（日）")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .environment(\.colorScheme, scheme)
+            let host = UIHostingController(rootView: view)
+            host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 393, height: 1400)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(1))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let data = try #require(image.pngData())
+            try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("store-daily-pl-\(block.rawValue).png"))
+            window.isHidden = true
+        }
+    }
 }

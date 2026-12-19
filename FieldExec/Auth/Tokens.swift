@@ -6,6 +6,11 @@ struct TokenSet: Codable, Sendable, Equatable {
     var idToken: String
     var refreshToken: String
     var expiresAt: Date
+    /// 登録なしで試せるデモのアカウント。アプリのサインインとは別の窓口で受け取ったので、
+    /// 更新はできない。切れたらデモの入口からもう一度受け取る。前の版で置いたものには無い。
+    var publicDemo: Bool?
+
+    var isPublicDemo: Bool { publicDemo == true }
 
     /// 切れる 1 分前から、切れたものとして扱う。
     func isExpired(at now: Date = Date()) -> Bool {
@@ -71,6 +76,8 @@ enum AuthError: Error, Equatable, LocalizedError {
     case invalidResponse
     case network
     case signedOut
+    /// デモの入口に人が集まっている。
+    case busy
 
     var errorDescription: String? {
         switch self {
@@ -80,6 +87,7 @@ enum AuthError: Error, Equatable, LocalizedError {
         case .rejected: "サインインできませんでした。もう一度お試しください。"
         case .network: "つながりませんでした。電波の良い所でもう一度お試しください。"
         case .signedOut: "もう一度サインインしてください。"
+        case .busy: "いまデモを開く人が多いので、少し待ってからもう一度お試しください。"
         }
     }
 }

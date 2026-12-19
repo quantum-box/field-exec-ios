@@ -11,6 +11,7 @@ enum ReportRoute: Hashable {
 /// 管理者が作ったダッシュボードの表と、店舗別の日次PLを、いつもの PDF・Excel の形で見る画面。
 /// 表のあるダッシュボードが無ければ、日付の一覧から始める。
 struct ReportsView: View {
+    @Environment(AppModel.self) private var app
     @State private var sources: ReportSourcesModel
     @State private var route: [ReportRoute] = []
     let tenant: Tenant
@@ -51,6 +52,14 @@ struct ReportsView: View {
         }
         .onDisappear { ReportFiles.shared.clear() }
         .task { await sources.refresh() }
+        // 通知から開いたときは、その日の店舗別の日次PLをすぐ出す。
+        .task(id: app.reportRequest?.businessDate) { openRequestedDay() }
+    }
+
+    private func openRequestedDay() {
+        guard let ymd = app.reportRequest?.businessDate else { return }
+        app.reportRequest = nil
+        route = [.file(.whole, ReportDay(ymd: ymd, sales: nil))]
     }
 
     private func picker(_ list: [ReportSource]) -> some View {
@@ -143,28 +152,51 @@ struct ReportDayRow: View {
     }
 }
 
-/// 1 日分の PDF。つまんで拡大でき、共有と Excel で開くことができる。
+/// 1 日分のレポート。店舗別の日次PLは、まずスマホで読む表を出し、上で PDF に切り替えられる。
+/// PDF はつまんで拡大でき、共有と Excel で開くことができる。ダッシュボードは PDF だけ。
 struct ReportFileView: View {
+    enum Mode: String, CaseIterable, Identifiable {
+        case table = "表"
+        case pdf = "PDF"
+        var id: String { rawValue }
+    }
+
     @State private var model: ReportFileModel
+    @State private var mode: Mode
     let day: ReportDay
+    let source: ReportSource
+    let client: FeatureClient
 
     init(day: ReportDay, source: ReportSource = .whole, client: FeatureClient) {
         self.day = day
+        self.source = source
+        self.client = client
         _model = State(initialValue: ReportFileModel(client: client, day: day, source: source))
+        // 月末だけの一覧から開いたときも、表はその日の数字で出す。
+        _mode = State(initialValue: source.dashboardId == nil ? .table : .pdf)
     }
+
+    private var hasTable: Bool { source.dashboardId == nil }
 
     var body: some View {
         @Bindable var model = model
-        Group {
-            switch model.pdf {
-            case .loading: ProgressView("読み込み中…")
-            case let .problem(problem): ProblemView(message: problem.message) { await model.readPDF() }
-            case let .ready(url):
-                PDFPages(url: url)
-                    .ignoresSafeArea(edges: .bottom)
+        VStack(spacing: 0) {
+            if hasTable {
+                Picker("見せ方", selection: $mode) {
+                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
+            Group {
+                switch mode {
+                case .table: StoreDailyPlView(client: client, ymd: day.ymd)
+                case .pdf: pdf
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(day.label)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -178,7 +210,7 @@ struct ReportFileView: View {
                     }
                 }
                 .disabled(model.readingExcel)
-                if case let .ready(url) = model.pdf {
+                if mode == .pdf, case let .ready(url) = model.pdf {
                     ShareLink(item: url) { Label("PDF を送る", systemImage: "square.and.arrow.up") }
                 }
             }
@@ -187,6 +219,20 @@ struct ReportFileView: View {
         .alert("Excel を開けません", isPresented: Binding(
             get: { model.excelFailure != nil }, set: { if !$0 { model.excelFailure = nil } }
         )) {} message: { Text(model.excelFailure ?? "") }
+    }
+
+    @ViewBuilder
+    private var pdf: some View {
+        Group {
+            switch model.pdf {
+            case .loading: ProgressView("読み込み中…")
+            case let .problem(problem): ProblemView(message: problem.message) { await model.readPDF() }
+            case let .ready(url):
+                PDFPages(url: url)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        // PDF は、PDF に切り替えたときに初めて読む。
         .task {
             if case .ready = model.pdf { return }
             await model.readPDF()

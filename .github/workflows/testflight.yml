@@ -73,6 +73,14 @@ jobs:
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO
 
+      # 署名なしのアーカイブには、通知（aps-environment）などの権限が入らない。
+      # 書き出しの署名はアーカイブの権限を引き継ぐので、ここで権限だけを付けた仮の署名をしておく。
+      - name: アーカイブに権限を付ける
+        run: |
+          codesign --force --sign - \
+            --entitlements Config/FieldExec.entitlements \
+            "$RUNNER_TEMP/Field.xcarchive/Products/Applications/Field.app"
+
       - name: 署名して TestFlight に上げる
         run: |
           options="$RUNNER_TEMP/ExportOptions.plist"

@@ -7,6 +7,8 @@ struct Tenant: Codable, Sendable, Equatable, Identifiable, Hashable {
     var platformId: String?
     /// どの環境の一覧から来たか。前の版で覚えた会社には無いので nil は本番として扱う。
     var environment: TenantEnvironment?
+    /// 会社の短い名前（URL に使うもの）。デモで最初に開く会社を見分けるのに使う。
+    var slug: String?
 
     func headers(defaultPlatformId: String) -> TenantHeaders {
         TenantHeaders(operatorId: id, platformId: platformId ?? defaultPlatformId)
@@ -127,10 +129,11 @@ struct FieldAPI: Sendable {
             let id: String
             let name: String
             let platformId: String?
+            let slug: String?
         }
         return try FieldJSON.decode([Raw].self, from: data)
             .filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
-            .map { Tenant(id: $0.id, name: $0.name, platformId: $0.platformId?.nilIfEmpty) }
+            .map { Tenant(id: $0.id, name: $0.name, platformId: $0.platformId?.nilIfEmpty, slug: $0.slug?.nilIfEmpty) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 

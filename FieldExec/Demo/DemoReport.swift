@@ -37,10 +37,53 @@ enum DemoReport {
                 "missingSites": day == 12 ? stores.count : 0,
             ]
         }
+        let sold = sales(date)
+        let sites: [[String: Any]] = stores.enumerated().map { index, store in
+            figures(name: store.0, code: "S\(index + 1)", daySales: sold[index], day: last, scale: 1)
+        }
+        var total = figures(name: "合計", code: "", daySales: sold.reduce(0, +), day: last, scale: stores.count)
+        total.removeValue(forKey: "siteName")
         return try JSONSerialization.data(withJSONObject: [
             "title": title, "businessDate": FieldDay.ymd(date),
-            "sites": stores.map { ["siteName": $0.0] }, "daily": daily,
+            "sites": sites, "total": total, "daily": daily,
+            "notes": ["見本の数字です。会社名・店名・数字はすべて架空のものです。"],
         ] as [String: Any])
+    }
+
+    /// 1 店（または合計）の、PL 表の 3 つのまとまりの見本。
+    private static func figures(name: String, code: String, daySales: Int, day: Int, scale: Int) -> [String: Any] {
+        let dayBudget = 190_000 * scale
+        let mtdSales = daySales * day - 38_000 * scale
+        let mtdBudget = dayBudget * day
+        let pace = mtdSales * 31 / max(day, 1)
+        let profit = pace * 21 / 100
+        func ratio(_ target: Int, _ actual: Int) -> [String: Any] {
+            ["targetBp": target, "actualBp": actual, "diffBp": actual - target, "cost": mtdSales * actual / 10_000]
+        }
+        let labor = 2_700 + (name.count * 37) % 160 - 80
+        let food = 3_000 + (name.count * 53) % 140 - 70
+        var site: [String: Any] = [
+            "siteName": name, "siteCode": code,
+            "sales": [
+                "dayBudget": dayBudget, "daySales": daySales, "dayDiff": daySales - dayBudget,
+                "mtdBudget": mtdBudget, "mtdSales": mtdSales, "mtdDiff": mtdSales - mtdBudget,
+                "pace": pace, "lastYearMtd": mtdSales * 100 / 104, "lastYearDiff": mtdSales - mtdSales * 100 / 104,
+                "lastYearRatioBp": 10_400,
+            ],
+            "fl": [
+                "labor": ratio(2_700, labor), "food": ratio(3_000, food),
+                "liquor": ratio(300, 288), "total": ratio(6_000, labor + food + 288),
+            ],
+            "profit": [
+                "monthBudget": dayBudget * 31, "pace": pace,
+                "budgetAchievementBp": pace * 10_000 / (dayBudget * 31),
+                "profitTarget": dayBudget * 31 * 23 / 100, "profit": profit,
+                "profitAchievementBp": profit * 10_000 / (dayBudget * 31 * 23 / 100),
+                "profitRateBp": 2_100, "lastYearMonth": pace * 100 / 104, "lastYearMonthDiff": pace - pace * 100 / 104,
+            ],
+        ]
+        if name == "商店街店" { site["notes"] = ["人件費は前の週までの値です"] }
+        return site
     }
 
     /// 本物と同じ A4 横。

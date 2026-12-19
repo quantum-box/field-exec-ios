@@ -39,6 +39,13 @@ struct MainView: View {
             )
             self.model = model
             await model.refresh()
+            guard case let .ready(features) = model.load else { return }
+            showRequestedReport(features)
+            startNotifications(features)
+        }
+        .onChange(of: app.reportRequest) { _, request in
+            guard request != nil, case let .ready(features) = model?.load else { return }
+            showRequestedReport(features)
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, let model else { return }
@@ -66,6 +73,33 @@ struct MainView: View {
     }
 
     private static let moreTag = "more"
+
+    /// 通知から開いたとき、レポートのタブに切り替える。レポートを出さない人には、会社を開くだけ。
+    private func showRequestedReport(_ features: [AppFeature]) {
+        guard app.reportRequest != nil else { return }
+        guard features.contains(.reports) else {
+            app.reportRequest = nil
+            return
+        }
+        let (_, more) = AppFeature.tabs(features)
+        if more.contains(.reports) {
+            selection = Self.moreTag
+            openedMore = .reports
+        } else {
+            selection = AppFeature.reports.id
+        }
+    }
+
+    /// 集計が届いたことを知らせる通知は、レポートかダッシュボードを見る人にだけ聞く。
+    private func startNotifications(_ features: [AppFeature]) {
+        guard !app.isDemo, let accountId = app.accountId,
+              features.contains(.reports) || features.contains(.executiveDashboard)
+        else { return }
+        let client = FeatureClient(
+            http: app.http, tenant: app.headers(for: tenant), onSessionExpired: {}
+        )
+        Task { await PushCenter.shared.open(accountId: accountId, client: client) }
+    }
 
     private func label(_ feature: AppFeature) -> some View {
         Label(model?.title(of: feature) ?? feature.title, systemImage: feature.systemImage)

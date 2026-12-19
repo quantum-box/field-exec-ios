@@ -24,6 +24,10 @@ final class AppModel {
     private(set) var accountId: String?
     private(set) var signingIn = false
     var signInError: String?
+    /// 通知から開いた日次PL。MainView がレポートのタブに切り替え、ReportsView が開いたら空にする。
+    var reportRequest: PushRoute?
+    /// 会社を選ぶ画面で、着いたら自動で開く会社（デモの会社）。
+    private var pendingTenantSlug: String?
 
     private let sessionStore: SessionStore
     private let demoHTTP = DemoFieldHTTP()
@@ -104,6 +108,51 @@ final class AppModel {
         }
     }
 
+    /// 登録なしで、デモの会社（ひだまりダイニング）の数字を見る。
+    /// デモのアカウントは本物の API を、デモの会社の中だけ読める。
+    func signInWithPublicDemo() async {
+        guard !signingIn, let baseURL = config.apiBaseURL, config.isComplete else { return }
+        signingIn = true
+        signInError = nil
+        defer { signingIn = false }
+        do {
+            let tokens = try await PublicDemoClient(baseURL: baseURL).signIn()
+            pendingTenantSlug = PublicDemoClient.tenantSlug
+            try await didSignIn(tokens)
+        } catch AuthError.rejected {
+            signInError = "いまデモを使う人が多いため入れませんでした。少し待ってからもう一度お試しください。"
+        } catch {
+            signInError = (error as? LocalizedError)?.errorDescription ?? AuthError.network.errorDescription
+        }
+    }
+
+    /// 会社を選ぶ画面が一覧を読んだあとに呼ぶ。デモなら、デモの会社をそのまま開く。
+    func openPendingTenant(from tenants: [Tenant]) {
+        guard let slug = pendingTenantSlug else { return }
+        pendingTenantSlug = nil
+        if let tenant = tenants.first(where: { $0.slug == slug }) { choose(tenant) }
+    }
+
+    /// 通知を押したとき。いまのアカウントでその会社に入れればそのまま、だめならほかのアカウントで開く。
+    func open(_ route: PushRoute) async {
+        guard !isDemo, let baseURL = config.apiBaseURL else { return }
+        let order = [accountId].compactMap { $0 } + accounts.map(\.id).filter { $0 != accountId }
+        for id in order {
+            let http = LiveFieldHTTP(baseURL: baseURL, sessionStore: sessionStore, accountId: id)
+            guard let tenants = try? await FieldAPI(http: http).listTenants(from: config.tenantListSources),
+                  let tenant = tenants.first(where: { $0.id == route.tenantId })
+            else { continue }
+            reportRequest = route.businessDate == nil ? nil : route
+            if id != accountId {
+                ReportFiles.shared.clear()
+                accountId = id
+                defaults.set(id, forKey: Self.activeAccountKey)
+            }
+            choose(tenant)
+            return
+        }
+    }
+
     /// 受け取ったトークンを置いて、そのアカウントに切り替える。
     func didSignIn(_ tokens: TokenSet) async throws {
         let id = try await sessionStore.store(tokens)
@@ -158,6 +207,7 @@ final class AppModel {
         }
         if let email { ReportDraftStore.clear(user: email, in: defaults) }
         savedTenant = nil
+        await PushCenter.shared.signOut(accountId: id, http: http)
         await sessionStore.signOut(id)
         await afterRemoving(id)
     }

@@ -6,6 +6,11 @@ struct TokenSet: Codable, Sendable, Equatable {
     var idToken: String
     var refreshToken: String
     var expiresAt: Date
+    /// 登録なしで試せるデモのアカウント。アプリのサインインとは別の窓口で受け取ったので、
+    /// 更新はできない。切れたらデモの入口からもう一度受け取る。前の版で置いたものには無い。
+    var publicDemo: Bool?
+
+    var isPublicDemo: Bool { publicDemo == true }
 
     /// 切れる 1 分前から、切れたものとして扱う。
     func isExpired(at now: Date = Date()) -> Bool {

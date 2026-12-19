@@ -5,6 +5,12 @@ struct RootView: View {
 
     var body: some View {
         content
+            // 押された通知を開く。サインインの前なら、サインインのあとで開く。
+            .task(id: pendingKey) {
+                guard let route = PushCenter.shared.pending, app.accountId != nil else { return }
+                PushCenter.shared.pending = nil
+                await app.open(route)
+            }
             .alert(
                 "サインインできませんでした",
                 isPresented: Binding(
@@ -17,6 +23,11 @@ struct RootView: View {
             } message: {
                 Text(app.signInError ?? "")
             }
+    }
+
+    private var pendingKey: String {
+        [PushCenter.shared.pending?.tenantId ?? "", PushCenter.shared.pending?.businessDate ?? "", app.accountId ?? ""]
+            .joined(separator: ":")
     }
 
     @ViewBuilder
@@ -82,8 +93,21 @@ struct SignInView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(app.signingIn)
+            Button {
+                Task { await app.signInWithPublicDemo() }
+            } label: {
+                VStack(spacing: 2) {
+                    Text("デモの会社で試す")
+                    Text("架空の飲食店「ひだまりダイニング」の数字・登録不要")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(app.signingIn)
             #if DEBUG
-            Button("見本の数字で試す") { app.startDemo() }
+            Button("見本の数字で試す（通信なし）") { app.startDemo() }
                 .font(.callout)
             #endif
         }

@@ -76,6 +76,8 @@ enum AuthError: Error, Equatable, LocalizedError {
     case invalidResponse
     case network
     case signedOut
+    /// デモの入口に人が集まっている。
+    case busy
 
     var errorDescription: String? {
         switch self {
@@ -85,6 +87,7 @@ enum AuthError: Error, Equatable, LocalizedError {
         case .rejected: "サインインできませんでした。もう一度お試しください。"
         case .network: "つながりませんでした。電波の良い所でもう一度お試しください。"
         case .signedOut: "もう一度サインインしてください。"
+        case .busy: "いまデモを開く人が多いので、少し待ってからもう一度お試しください。"
         }
     }
 }

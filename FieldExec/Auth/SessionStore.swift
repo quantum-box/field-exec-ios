@@ -17,14 +17,14 @@ actor SessionStore {
 
     private let vault: TokenVault
     private let client: CognitoTokenClient?
-    private let demo: PublicDemoClient?
+    private let demo: (any DemoSigningIn)?
     private var sessions: [String: TokenSet]
     private var refreshing: [String: Task<TokenSet, Error>] = [:]
 
-    init(config: AppConfig, vault: TokenVault = KeychainStore()) {
+    init(config: AppConfig, vault: TokenVault = KeychainStore(), demo: (any DemoSigningIn)? = nil) {
         self.vault = vault
         self.client = config.isComplete ? CognitoTokenClient(config: config) : nil
-        self.demo = config.apiBaseURL.map { PublicDemoClient(baseURL: $0) }
+        self.demo = demo ?? config.apiBaseURL.map { PublicDemoClient(baseURL: $0) }
         var loaded = vault.loadAll()
         if let legacy = loaded.removeValue(forKey: Self.legacyName) {
             if let id = legacy.subject {
@@ -64,7 +64,14 @@ actor SessionStore {
         if old.isPublicDemo {
             // デモのトークンは更新できないので、デモの入口からもう一度受け取る。
             guard let demo else { throw AuthError.notConfigured }
-            task = Task { try await demo.signIn() }
+            task = Task {
+                do {
+                    return try await demo.signIn()
+                } catch AuthError.busy {
+                    // 混んでいるだけ。サインアウトさせず、つながらなかったときと同じにする。
+                    throw AuthError.network
+                }
+            }
         } else {
             guard let client else { throw AuthError.notConfigured }
             task = Task { try await client.refresh(old) }

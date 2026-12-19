@@ -93,25 +93,33 @@ struct SignInView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(app.signingIn)
-            Button {
-                Task { await app.signInWithPublicDemo() }
-            } label: {
-                VStack(spacing: 2) {
-                    Text("デモの会社で試す")
-                    Text("架空の飲食店「ひだまりダイニング」の数字・登録不要")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
+            // デモのアカウントが残っていれば、上の「この端末のアカウント」から入れるので出さない。
+            if !app.accounts.contains(where: \.isPublicDemo) {
+                demoButton
             }
-            .buttonStyle(.bordered)
-            .disabled(app.signingIn)
             #if DEBUG
             Button("見本の数字で試す（通信なし）") { app.startDemo() }
                 .font(.callout)
             #endif
         }
         .padding(24)
+    }
+
+    /// 登録なしで、デモの会社の本物の画面を見る。営業の場での説明や、App Store の審査にも使える。
+    private var demoButton: some View {
+        Button {
+            Task { await app.signInWithPublicDemo() }
+        } label: {
+            VStack(spacing: 2) {
+                Text("デモの会社で試す")
+                Text("架空の飲食店「ひだまりダイニング」の数字・登録不要")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .disabled(app.signingIn)
     }
 
     /// この端末に残っているアカウント。押すとサインインし直さずに入れる。

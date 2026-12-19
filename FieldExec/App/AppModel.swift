@@ -30,6 +30,7 @@ final class AppModel {
     private var pendingTenantSlug: String?
 
     private let sessionStore: SessionStore
+    private let demoSignIn: (any DemoSigningIn)?
     private let demoHTTP = DemoFieldHTTP()
     private let webSignIn = WebSignIn()
     private let defaults: UserDefaults
@@ -38,12 +39,15 @@ final class AppModel {
         config: AppConfig,
         demo: Bool = false,
         defaults: UserDefaults = .standard,
-        vault: TokenVault = KeychainStore()
+        vault: TokenVault = KeychainStore(),
+        demoSignIn: (any DemoSigningIn)? = nil
     ) {
         self.config = config
         self.isDemo = demo
         self.defaults = defaults
-        self.sessionStore = SessionStore(config: config, vault: vault)
+        let demoSignIn = demoSignIn ?? config.apiBaseURL.map { PublicDemoClient(baseURL: $0) }
+        self.demoSignIn = demoSignIn
+        self.sessionStore = SessionStore(config: config, vault: vault, demo: demoSignIn)
     }
 
     var email: String? {
@@ -111,18 +115,15 @@ final class AppModel {
     /// 登録なしで、デモの会社（ひだまりダイニング）の数字を見る。
     /// デモのアカウントは本物の API を、デモの会社の中だけ読める。
     func signInWithPublicDemo() async {
-        guard !signingIn, let baseURL = config.apiBaseURL, config.isComplete else { return }
+        guard !signingIn, let demoSignIn, config.isComplete else { return }
         signingIn = true
         signInError = nil
         defer { signingIn = false }
         do {
-            let tokens = try await PublicDemoClient(baseURL: baseURL).signIn()
-            pendingTenantSlug = PublicDemoClient.tenantSlug
+            let tokens = try await demoSignIn.signIn()
             try await didSignIn(tokens)
-            // 前に開いた会社をそのまま開いたときは、あとで会社を選ぶ画面に来ても勝手に開かない。
-            if case .ready = phase { pendingTenantSlug = nil }
-        } catch AuthError.rejected {
-            signInError = "いまデモを使う人が多いため入れませんでした。少し待ってからもう一度お試しください。"
+            // 前に開いた会社をそのまま開いたときは、何もしない。会社を選ぶ画面に来たら、デモの会社を開く。
+            if phase == .choosingTenant { pendingTenantSlug = PublicDemoClient.tenantSlug }
         } catch {
             signInError = (error as? LocalizedError)?.errorDescription ?? AuthError.network.errorDescription
         }
@@ -184,6 +185,7 @@ final class AppModel {
 
     func switchTenant() {
         ReportFiles.shared.clear()
+        pendingTenantSlug = nil
         phase = .choosingTenant
     }
 
@@ -243,6 +245,8 @@ final class AppModel {
     }
 
     private func activate(_ id: String) {
+        // 自分でアカウントや会社を替えたときは、デモの会社に勝手に戻さない。
+        pendingTenantSlug = nil
         accountId = id
         defaults.set(id, forKey: Self.activeAccountKey)
         phase = savedTenant.map(Phase.ready) ?? .choosingTenant

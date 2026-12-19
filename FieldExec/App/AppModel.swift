@@ -26,6 +26,9 @@ final class AppModel {
     var signInError: String?
 
     private let sessionStore: SessionStore
+    private let demoSignIn: (any DemoSigningIn)?
+    /// デモのアカウントで入った直後。会社の一覧を読んだら、デモの会社を開く。
+    private var opensDemoTenant = false
     private let demoHTTP = DemoFieldHTTP()
     private let webSignIn = WebSignIn()
     private let defaults: UserDefaults
@@ -34,12 +37,15 @@ final class AppModel {
         config: AppConfig,
         demo: Bool = false,
         defaults: UserDefaults = .standard,
-        vault: TokenVault = KeychainStore()
+        vault: TokenVault = KeychainStore(),
+        demoSignIn: (any DemoSigningIn)? = nil
     ) {
         self.config = config
         self.isDemo = demo
         self.defaults = defaults
-        self.sessionStore = SessionStore(config: config, vault: vault)
+        let demoSignIn = demoSignIn ?? config.apiBaseURL.map { DemoSignInClient(baseURL: $0) }
+        self.demoSignIn = demoSignIn
+        self.sessionStore = SessionStore(config: config, vault: vault, demo: demoSignIn)
     }
 
     var email: String? {
@@ -101,6 +107,32 @@ final class AppModel {
             // やめただけなので、何も出さない。
         } catch {
             signInError = (error as? LocalizedError)?.errorDescription ?? AuthError.network.errorDescription
+        }
+    }
+
+    /// だれでも入れるデモのアカウントで入る。メールアドレスもパスワードも要らない。
+    /// 入ったら、デモの会社（ひだまりダイニング）を開く。
+    func signInDemoAccount() async {
+        guard !signingIn else { return }
+        signingIn = true
+        signInError = nil
+        defer { signingIn = false }
+        do {
+            guard config.isComplete, let demoSignIn else { throw AuthError.notConfigured }
+            let tokens = try await demoSignIn.signIn()
+            try await didSignIn(tokens)
+            if phase == .choosingTenant { opensDemoTenant = true }
+        } catch {
+            signInError = (error as? LocalizedError)?.errorDescription ?? AuthError.network.errorDescription
+        }
+    }
+
+    /// 会社の一覧を読んだ。デモで入った直後なら、デモの会社を開く。
+    func didLoadTenants(_ tenants: [Tenant]) {
+        guard opensDemoTenant else { return }
+        opensDemoTenant = false
+        if let tenant = tenants.first(where: { $0.id == DemoAccount.firstTenantId }) {
+            choose(tenant)
         }
     }
 
@@ -191,6 +223,7 @@ final class AppModel {
     }
 
     private func activate(_ id: String) {
+        opensDemoTenant = false
         accountId = id
         defaults.set(id, forKey: Self.activeAccountKey)
         phase = savedTenant.map(Phase.ready) ?? .choosingTenant

@@ -90,6 +90,7 @@ struct TenantPickerView: View {
         do {
             let tenants = try await FieldAPI(http: app.http).listTenants(from: app.tenantListSources)
             state = .ready(tenants)
+            app.didLoadTenants(tenants)
         } catch FieldAPIError.unauthorized {
             app.sessionExpired()
         } catch {

@@ -82,12 +82,35 @@ struct SignInView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(app.signingIn)
+            demoAccountButton
             #if DEBUG
             Button("見本の数字で試す") { app.startDemo() }
                 .font(.callout)
             #endif
         }
         .padding(24)
+    }
+
+    /// メールアドレスなしで、デモの会社の本物の画面を見る。デモのアカウントが残っていれば出さない。
+    @ViewBuilder
+    private var demoAccountButton: some View {
+        if !app.accounts.contains(where: \.isPublicDemo) {
+            VStack(spacing: 6) {
+                Button {
+                    Task { await app.signInDemoAccount() }
+                } label: {
+                    Text("デモの会社で試す")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .disabled(app.signingIn)
+                Text("メールアドレスなしで、飲食店のデモの会社のダッシュボードやレポートを見られます。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
     }
 
     /// この端末に残っているアカウント。押すとサインインし直さずに入れる。

@@ -119,6 +119,8 @@ final class AppModel {
             let tokens = try await PublicDemoClient(baseURL: baseURL).signIn()
             pendingTenantSlug = PublicDemoClient.tenantSlug
             try await didSignIn(tokens)
+            // 前に開いた会社をそのまま開いたときは、あとで会社を選ぶ画面に来ても勝手に開かない。
+            if case .ready = phase { pendingTenantSlug = nil }
         } catch AuthError.rejected {
             signInError = "いまデモを使う人が多いため入れませんでした。少し待ってからもう一度お試しください。"
         } catch {

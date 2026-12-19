@@ -5,38 +5,99 @@ let storeRowLimit = 8
 
 /// 社長のスマホに出す数字のカード。縦 1 列で、結論の数字だけを大きく出す。
 struct ExecutiveCardList: View {
-    let cards: [ExecutiveCardID]
+    let cards: [DashboardCard]
     let values: ExecutiveCardValues?
 
     var body: some View {
         VStack(spacing: 12) {
-            ForEach(cards, id: \.self) { id in
-                switch values?[id] {
-                case .none:
-                    CardShell(id: id) { Quiet("読み込み中…") }
-                case let .number(metric, note):
-                    NumberCard(id: id, metric: metric, note: note)
-                case let .stores(rows, error, forbidden):
-                    StoreCard(id: id, rows: rows, error: error, forbidden: forbidden)
+            ForEach(cards, id: \.self) { card in
+                switch card {
+                case let .webOnly(_, title):
+                    CardShell(title: title, when: "") {
+                        Quiet("このカードは Web 版で見てください。")
+                    }
+                case let .card(id):
+                    ExecutiveCardView(id: id, value: values?[id])
                 }
             }
         }
     }
 }
 
-private struct CardShell<Content: View>: View {
+private struct ExecutiveCardView: View {
     let id: ExecutiveCardID
-    @ViewBuilder let content: Content
+    let value: ExecutiveCardValue?
 
     var body: some View {
-        let card = id.definition
+        switch value {
+        case .none:
+            CardShell(id: id) { Quiet("読み込み中…") }
+        case let .number(metric, note):
+            NumberCard(id: id, metric: metric, note: note)
+        case let .stores(rows, error, forbidden):
+            StoreCard(id: id, rows: rows, error: error, forbidden: forbidden)
+        case let .tile(tile, problem):
+            CardShell(id: id) {
+                if let problem {
+                    ProblemText(problem: problem)
+                } else if let tile {
+                    TileBody(tile: tile)
+                }
+            }
+        case let .report(report, problem):
+            CardShell(id: id, combine: false) {
+                if let problem {
+                    ProblemText(problem: problem)
+                } else if let report {
+                    StoreReportBody(kind: id.definition.kind, report: report)
+                }
+            }
+        }
+    }
+}
+
+private struct ProblemText: View {
+    let problem: CardProblem
+
+    var body: some View {
+        switch problem {
+        case .forbidden:
+            Quiet("この数字を見る権限がありません。")
+        case let .failed(message):
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.red)
+                .padding(.top, 4)
+        }
+    }
+}
+
+struct CardShell<Content: View>: View {
+    let title: String
+    let when: String
+    /// 読み上げで 1 つにまとめるか。押せる所のあるカードはまとめない。
+    var combine = true
+    @ViewBuilder let content: Content
+
+    init(title: String, when: String, combine: Bool = true, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.when = when
+        self.combine = combine
+        self.content = content()
+    }
+
+    init(id: ExecutiveCardID, combine: Bool = true, @ViewBuilder content: () -> Content) {
+        self.init(title: id.definition.title, when: id.definition.when, combine: combine, content: content)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(card.title)
+                Text(title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text(card.when)
+                Text(when)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -48,11 +109,11 @@ private struct CardShell<Content: View>: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: combine ? .combine : .contain)
     }
 }
 
-private struct Quiet: View {
+struct Quiet: View {
     let text: String
     init(_ text: String) { self.text = text }
 
@@ -163,7 +224,7 @@ private struct StoreRowView: View {
 #Preview("見本") {
     ScrollView {
         ExecutiveCardList(
-            cards: [.sales, .grossProfit, .storeSales, .receivables],
+            cards: [.card(.sales), .card(.grossProfit), .card(.storeSales), .card(.receivables), .webOnly(id: "store-pl", title: "店舗別の日次PL")],
             values: [
                 .sales: .number(.ok(12_840_000)),
                 .grossProfit: .number(.ok(4_620_000), note: "粗利率 36.0%"),

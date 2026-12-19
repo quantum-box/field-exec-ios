@@ -40,7 +40,7 @@ struct DemoFieldHTTP: FieldHTTP {
         FieldAPI.myDashboardsPath: """
         {"dashboards":[
           {"id":"d1","name":"毎朝の数字","cards":["sales","gross-profit","cash-balance","store-sales","receivables"],"tables":[{"id":"table-1","title":"売上管理","columns":[{"key":"daySales","label":"当日売上"}]}],"viewerUserIds":[]},
-          {"id":"d2","name":"お店の数字","cards":["store-sales","orders","new-customers","reservations-today"],"viewerUserIds":[]}
+          {"id":"d2","name":"お店の数字","cards":["headline","day-sales","budget-rate","pace","last-year","fl-rate","store-profit","sales-trend","store-alerts","store-ranking","store-pl"],"viewerUserIds":[]}
         ]}
         """,
         "/v1/erp/sales-dashboard": """

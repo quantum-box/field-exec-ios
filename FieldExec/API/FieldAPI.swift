@@ -33,8 +33,8 @@ struct TenantListSource: Sendable, Equatable {
 struct ExecutiveDashboard: Sendable, Equatable, Identifiable {
     var id: String
     var name: String
-    /// アプリが知っているカードだけ。知らない id は外してある。
-    var cards: [ExecutiveCardID]
+    /// 並べるカード。アプリで描けないカードは「Web 版で見てください」として入っている。
+    var cards: [DashboardCard]
     /// 表があるか。表のあるダッシュボードは、レポートとして PDF・Excel にできる。
     var hasTables = false
     /// レポートの一覧に並べる日。管理者が決める。
@@ -156,7 +156,10 @@ struct FieldAPI: Sendable {
                 let id: String
                 let name: String
                 let cards: [String]
-                struct Table: Decodable { let id: String }
+                struct Table: Decodable {
+                    let id: String
+                    let title: String?
+                }
                 let tables: [Table]?
                 let reportDates: String?
                 let openOn: String?
@@ -167,7 +170,10 @@ struct FieldAPI: Sendable {
             ExecutiveDashboard(
                 id: $0.id,
                 name: $0.name,
-                cards: ExecutiveCardID.known($0.cards),
+                cards: DashboardCard.layout(
+                    $0.cards,
+                    tables: Dictionary(($0.tables ?? []).compactMap { table in table.title.map { (table.id, $0) } }) { a, _ in a }
+                ),
                 hasTables: !($0.tables ?? []).isEmpty,
                 // 知らない値や、まだ送らない API では、いままでどおり毎日・昨日から。
                 reportDates: $0.reportDates.flatMap(ReportDates.init(rawValue:)) ?? .daily,

@@ -6,16 +6,18 @@ import Testing
 /// 書き出し先は環境変数 TEST_RUNNER_SNAPSHOT_DIR（xcodebuild に渡す）。なければ一時フォルダ。
 @MainActor
 struct SnapshotTests {
-    @Test func 見本の数字で社長の画面を描く() async throws {
+    @Test(arguments: [0, 1]) func 見本の数字で社長の画面を描く(index: Int) async throws {
         let http = DemoFieldHTTP()
         let dashboards = try await FieldAPI(http: http).listMyDashboards(tenant: DemoFieldHTTP.headers)
+        let dashboard = dashboards[index]
+        let ids = dashboard.cards.compactMap(\.cardID)
         let values = await ExecutiveCardLoader(http: http, tenant: DemoFieldHTTP.headers)
-            .load(dashboards[0].cards)
-        #expect(values.count == dashboards[0].cards.count)
+            .load(ids, dashboardId: dashboard.id)
+        #expect(values.count == ids.count)
 
         for scheme in [ColorScheme.light, .dark] {
             let screen = VStack(alignment: .leading, spacing: 12) {
-                Text(dashboards[0].name)
+                Text(dashboard.name)
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 12)
@@ -23,8 +25,8 @@ struct SnapshotTests {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
-                DashboardTabs(dashboards: dashboards, selectedId: dashboards[0].id, onSelect: { _ in })
-                ExecutiveCardList(cards: dashboards[0].cards, values: values)
+                DashboardTabs(dashboards: dashboards, selectedId: dashboard.id, onSelect: { _ in })
+                ExecutiveCardList(cards: dashboard.cards, values: values)
             }
             .padding(16)
             .frame(width: 393)
@@ -36,7 +38,7 @@ struct SnapshotTests {
             let image = try #require(renderer.uiImage)
             let data = try #require(image.pngData())
             let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? NSTemporaryDirectory()
-            let name = scheme == .dark ? "dashboard-dark.png" : "dashboard-light.png"
+            let name = (index == 0 ? "dashboard" : "store-dashboard") + (scheme == .dark ? "-dark.png" : "-light.png")
             try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
         }
     }

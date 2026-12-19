@@ -8,7 +8,7 @@ struct ExecutiveCardLoader: Sendable {
     var calendar: Calendar = .current
 
     enum Source: CaseIterable, Sendable {
-        case salesDashboard, orders, arAp, cash, reservations, profit, dailyFlash
+        case salesDashboard, orders, arAp, cash, reservations, profit, dailyFlash, storePl
     }
 
     static func source(of id: ExecutiveCardID) -> Source {
@@ -19,15 +19,18 @@ struct ExecutiveCardLoader: Sendable {
         case .cashBalance: .cash
         case .reservationsToday: .reservations
         case .grossProfit: .profit
-        case .storeSales: .dailyFlash
+        case .storeSales, .customers, .averageSpend: .dailyFlash
+        case .headline, .storeAlerts, .daySales, .budgetRate, .pace, .lastYear, .salesTrend, .storeRanking,
+             .laborRate, .foodRate, .liquorRate, .flRate, .storeProfit, .cashFlow: .storePl
         }
     }
 
-    func load(_ ids: [ExecutiveCardID], now: Date = Date()) async -> ExecutiveCardValues {
+    /// `dashboardId` を渡すと、日次PLはそのダッシュボードで選んだお店だけで読む（Web 版と同じ）。
+    func load(_ ids: [ExecutiveCardID], now: Date = Date(), dashboardId: String? = nil) async -> ExecutiveCardValues {
         let sources = Set(ids.map(Self.source(of:)))
         let partials = await withTaskGroup(of: ExecutiveCardValues.self) { group in
             for source in sources {
-                group.addTask { await self.read(source, now: now) }
+                group.addTask { await self.read(source, ids: ids, now: now, dashboardId: dashboardId) }
             }
             var merged: ExecutiveCardValues = [:]
             for await values in group { merged.merge(values) { _, new in new } }
@@ -40,7 +43,7 @@ struct ExecutiveCardLoader: Sendable {
         return result
     }
 
-    private func read(_ source: Source, now: Date) async -> ExecutiveCardValues {
+    private func read(_ source: Source, ids: [ExecutiveCardID], now: Date, dashboardId: String?) async -> ExecutiveCardValues {
         switch source {
         case .salesDashboard: await salesDashboard(now)
         case .orders: await orders(now)
@@ -49,6 +52,7 @@ struct ExecutiveCardLoader: Sendable {
         case .reservations: await reservations(now)
         case .profit: await profit(now)
         case .dailyFlash: await dailyFlash(now)
+        case .storePl: await storePl(ids.filter { Self.source(of: $0) == .storePl }, now: now, dashboardId: dashboardId)
         }
     }
 
@@ -168,27 +172,68 @@ struct ExecutiveCardLoader: Sendable {
         }
     }
 
+    /// 店舗別の売上・客数・客単価。どれも日次速報の、昨日の行から作る。
     private func dailyFlash(_ now: Date) async -> ExecutiveCardValues {
+        let flashTiles: [ExecutiveCardID] = [.customers, .averageSpend]
         do {
-            let yesterday = calendar.date(byAdding: .day, value: -1, to: now) ?? now
             let response = try await get(
                 DailyFlashResponse.self, "/v1/erp/master-control/organization/reports/daily-flash",
-                [("businessDate", ymd(yesterday))]
+                [("businessDate", ymd(yesterday(now)))]
             )
             let rows = response.rows
                 .filter { $0.kind == "site" }
                 .map { StoreSalesRow(name: $0.label, netSales: $0.mtdNetSales) }
                 .sorted { ($0.netSales ?? -1) > ($1.netSales ?? -1) }
-            return [.storeSales: .stores(rows: rows)]
+            var values: ExecutiveCardValues = [.storeSales: .stores(rows: rows)]
+            for id in flashTiles { values[id] = .tile(StoreInsights.flashTile(id, response)) }
+            return values
         } catch {
-            if (error as? FieldAPIError) == .forbidden {
-                return [.storeSales: .stores(rows: [], forbidden: true)]
-            }
-            return [.storeSales: .stores(rows: [], error: "店舗別の売上を読めませんでした")]
+            var values: ExecutiveCardValues = (error as? FieldAPIError) == .forbidden
+                ? [.storeSales: .stores(rows: [], forbidden: true)]
+                : [.storeSales: .stores(rows: [], error: "店舗別の売上を読めませんでした")]
+            for id in flashTiles { values[id] = .tile(nil, problem: CardProblem(error, message: "客数を読めませんでした")) }
+            return values
         }
     }
 
+    /// 結論・予算の達成率・FL比率などは、同じ日次PL（昨日まで）から作るので 1 回だけ読む。
+    /// 1日の売上は、先週の同じ曜日とも比べる（読めなくても、その日の売上は出す）。
+    private func storePl(_ ids: [ExecutiveCardID], now: Date, dashboardId: String?) async -> ExecutiveCardValues {
+        let businessDate = yesterday(now)
+        func read(_ date: Date) async throws -> StoreDailyPl {
+            var query = [("businessDate", ymd(date))]
+            if let dashboardId { query.append(("dashboardId", dashboardId)) }
+            return try await get(StoreDailyPl.self, ReportsModel.path, query)
+        }
+        async let weekAgoRead: StoreDailyPl? = ids.contains(.daySales)
+            ? try? await read(calendar.date(byAdding: .day, value: -7, to: businessDate) ?? businessDate)
+            : nil
+        var values: ExecutiveCardValues = [:]
+        do {
+            let report = try await read(businessDate)
+            let weekAgo = await weekAgoRead
+            for id in ids {
+                switch id.definition.kind {
+                case .tile: values[id] = .tile(StoreInsights.tile(id, report: report, weekAgo: weekAgo))
+                default: values[id] = .report(report)
+                }
+            }
+        } catch {
+            _ = await weekAgoRead
+            let problem = CardProblem(error, message: "店舗別の日次PLを読めませんでした")
+            for id in ids {
+                values[id] = id.definition.kind == .tile ? .tile(nil, problem: problem) : .report(nil, problem: problem)
+            }
+        }
+        return values
+    }
+
     // MARK: - 日付
+
+    /// お店の数字を見る日。Web 版の defaultBusinessDate と同じく昨日。
+    func yesterday(_ date: Date) -> Date {
+        calendar.date(byAdding: .day, value: -1, to: date) ?? date
+    }
 
     func ymd(_ date: Date) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)

@@ -3,7 +3,7 @@ import Testing
 @testable import FieldExec
 
 struct DecodingTests {
-    @Test func 共有されたダッシュボードを読み知らないカードと重なりを外す() throws {
+    @Test func 共有されたダッシュボードを読み知らないカードはWeb版で見てもらい重なりを外す() throws {
         let json = """
         {"dashboards":[
           {"id":"d1","name":"毎朝の数字","cards":["sales","unknown-card","gross-profit","sales"],"viewerUserIds":["u1"]},
@@ -13,7 +13,9 @@ struct DecodingTests {
         let dashboards = try FieldAPI.decodeDashboards(Data(json.utf8))
         #expect(dashboards.count == 2)
         #expect(dashboards[0].name == "毎朝の数字")
-        #expect(dashboards[0].cards == [.sales, .grossProfit])
+        #expect(dashboards[0].cards == [
+            .card(.sales), .webOnly(id: "unknown-card", title: "このカード"), .card(.grossProfit),
+        ])
         #expect(dashboards[1].cards.isEmpty)
     }
 

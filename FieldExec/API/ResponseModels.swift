@@ -51,6 +51,16 @@ struct DailyFlashResponse: Decodable, Sendable {
         let kind: String
         let label: String
         let mtdNetSales: Double?
+        var dayCustomerCount: Double?
+        var dayAverageSpend: Double?
+        var mtdCustomerCount: Double?
+        var mtdCustomerCountDays: Int?
+        var mtdAverageSpend: Double?
+        var adoptedDays: Int?
     }
+    struct Report: Decodable, Sendable {
+        var currency: String?
+    }
+    var report: Report?
     let rows: [Row]
 }

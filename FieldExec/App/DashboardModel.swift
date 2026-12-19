@@ -20,7 +20,8 @@ final class DashboardModel {
     private let loader: ExecutiveCardLoader
     private let tenant: TenantHeaders
     private let onSessionExpired: @MainActor () -> Void
-    private var loadedCards: [ExecutiveCardID]?
+    /// 前に読んだダッシュボードとカード。日次PLはダッシュボードごとにお店が違うので id も見る。
+    private var loaded: (id: String, cards: [DashboardCard])?
 
     init(http: FieldHTTP, tenant: TenantHeaders, onSessionExpired: @escaping @MainActor () -> Void) {
         self.api = FieldAPI(http: http)
@@ -77,12 +78,13 @@ final class DashboardModel {
             readAt = Date()
             return
         }
-        if !force && cards == loadedCards { return }
-        loadedCards = cards
+        let id = selected?.id ?? ""
+        if !force, let loaded, loaded.id == id, loaded.cards == cards { return }
+        loaded = (id, cards)
         if !force { values = nil }
-        let next = await loader.load(cards)
+        let next = await loader.load(cards.compactMap(\.cardID), dashboardId: id)
         // 読んでいる間にタブを替えたら、古い結果は捨てる。
-        guard selected?.cards == cards else { return }
+        guard selected?.id == id, selected?.cards == cards else { return }
         values = next
         readAt = Date()
     }

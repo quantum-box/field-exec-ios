@@ -116,8 +116,9 @@ xcodebuild -project FieldExec.xcodeproj -scheme FieldExec \
 - `CardLoaderTests`：カードの組み立て（読む API と日付、まとめ読み、見る権限がないとき、読めなかったとき）と数字の見せ方
 - `FeatureTests`：出す画面の決まり方、打刻・シフト・予約・日報の動き
 - `ReportTests`：レポートに並べるダッシュボード、日付の並び、PDF・Excel の読み方と消し方
+- `StoreCardTests`：お店の数字のカード（今日の結論・1日の売上・予算の達成率・月末の見込み・前年比・FL比率・利益・気をつけるお店・ランキング・客数）。同じ JSON を Web 版に通した文字と同じになるかを見ます。アプリで描けないカードが「Web 版で見てください」になること
 - `StoreDailyPlTests`：店舗別の日次PLの表の読み方と見せ方（未入力・率・差）、デモの入口のトークン、通知から開く所
-- `SnapshotTests`：見本の数字で、ダッシュボードと店舗別の日次PLの表（売上・FL・利益）を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
+- `SnapshotTests`：見本の数字で、ダッシュボード（社長用・お店の数字）と店舗別の日次PLの表（売上・FL・利益）を画像に描きます。`TEST_RUNNER_SNAPSHOT_DIR=<フォルダ>` を付けて実行すると、そこに PNG が出ます
 
 ## TestFlight で配る
 

@@ -52,6 +52,8 @@ struct StoreDailyPl: Decodable, Equatable, Sendable {
         var fl: FL?
         var profit: Profit?
         var missingSalesDays: Int?
+        /// この日が営業日か。
+        var openDay: Bool?
         var notes: [String]?
 
         var id: String { siteId ?? siteName }
@@ -63,11 +65,29 @@ struct StoreDailyPl: Decodable, Equatable, Sendable {
         var profit: Profit?
     }
 
+    /// 月初から表の日までの、1 日ごとの会社全体の売上と予算。
+    struct Day: Decodable, Equatable, Sendable {
+        var date: String
+        var sales: Int?
+        var budget: Int?
+        /// 営業日なのに、この日の売上が入っていない店の数。
+        var missingSites: Int?
+        /// この日の予算が入っていない店の数。古い API は返さない。
+        var missingBudgetSites: Int?
+    }
+
     var title: String
     var businessDate: String
     var sites: [Site]
     var total: Total?
     var notes: [String]?
+    /// この日の売上が入っていない店の名前。
+    var missingSalesSites: [String]?
+    var daily: [Day]?
+    /// 売上利益に、借入・リースなど会社全体の行を足した金額。
+    var cashFlow: Int?
+    /// すべてのお店を見ているか。
+    var wholeCompany: Bool?
 }
 
 /// 表のまとまり。Excel の PL 表の 3 つのブロック。

@@ -5,6 +5,7 @@ struct DashboardView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: DashboardModel
+    @State private var clockRevision = 0
     @State private var route: [ReportRoute] = []
     @State private var editor: DashboardEditorTarget?
     @State private var entry: WorkReportTarget?
@@ -86,13 +87,15 @@ struct DashboardView: View {
         }
         .onDisappear { ReportFiles.shared.clear() }
         .task(id: model.selected) { await model.read(force: false) }
-        .task {
-            // read が today を更新しても、日付の切り替え中の通信をキャンセルしない。
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            clockRevision += 1
+        }
+        .task(id: clockRevision) {
+            // 端末の時計が変わったら、日本時間の次の 0 時までの待ち時間も計算し直す。
+            if clockRevision > 0 { await model.read(force: false) }
             while !Task.isCancelled {
-                let midnight = FieldDay.adding(days: 1, to: FieldDay.calendar.startOfDay(for: Date()))
-                do { try await Task.sleep(for: .seconds(max(1, midnight.timeIntervalSinceNow))) }
+                do { try await model.waitForNextDay() }
                 catch { return }
-                await model.read()
             }
         }
         .onChange(of: scenePhase) { _, phase in

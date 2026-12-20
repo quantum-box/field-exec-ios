@@ -270,9 +270,28 @@ struct DashboardReportTests {
         let first = try #require(ISODate.parse("2026-03-31T15:00:00Z"))
         await model.read(now: first.addingTimeInterval(-1))
         #expect(model.current?.businessDate == "2026-03-31")
-        await model.read(now: first, force: false)
+        var time = first.addingTimeInterval(-0.08)
+        try await model.waitForNextDay {
+            defer { time = first }
+            return time
+        }
+        #expect(model.today == "2026-04-01")
         #expect(model.current?.businessDate == "2026-04-01")
         #expect(model.current?.tables["work-report"]?.rows.count == 2)
+    }
+
+    @Test func 画面を閉じたときは日付の更新も止まる() async throws {
+        let http = StubHTTP()
+        let features = FeaturesModel(http: http, tenant: company, onSessionExpired: {})
+        let model = DashboardModel(client: client(http), features: features)
+        let first = try #require(ISODate.parse("2026-03-31T15:00:00Z"))
+        await model.read(now: first.addingTimeInterval(-1))
+        let timer = Task {
+            try await model.waitForNextDay { first.addingTimeInterval(-0.1) }
+        }
+        timer.cancel()
+        await #expect(throws: CancellationError.self) { try await timer.value }
+        #expect(model.today == "2026-03-31")
     }
 
     @Test func 共有の変更や通信失敗では古いファイルを作らない() async throws {

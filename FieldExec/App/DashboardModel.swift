@@ -42,6 +42,17 @@ final class DashboardModel {
         await read()
     }
 
+    /// 長時間のスリープでも日付の更新が分単位で遅れないよう、許容する遅延を指定する。
+    func waitForNextDay(now: () -> Date = Date.init) async throws {
+        let start = now()
+        let midnight = FieldDay.adding(days: 1, to: FieldDay.calendar.startOfDay(for: start))
+        try await Task.sleep(for: .seconds(midnight.timeIntervalSince(start)),
+                             tolerance: .milliseconds(100), clock: .continuous)
+        try Task.checkCancellation()
+        let end = now()
+        if FieldDay.ymd(end) != today { await read(now: end, force: false) }
+    }
+
     func read(now: Date = Date(), force: Bool = true) async {
         request += 1
         let requested = request

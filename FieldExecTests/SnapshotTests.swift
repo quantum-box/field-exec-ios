@@ -44,6 +44,31 @@ struct SnapshotTests {
         }
     }
 
+    @Test func 最大の文字サイズでもPDFとExcelの名前を一文字ずつ折り返さない() throws {
+        func draw(width: CGFloat, type: DynamicTypeSize) throws -> CGFloat {
+            let card = TodayReportActions(today: "2026-12-21", open: { _ in }, history: {})
+                .padding(16)
+                .frame(width: width)
+                .environment(\.dynamicTypeSize, type)
+                .background(Color(.systemGroupedBackground))
+            let renderer = ImageRenderer(content: card)
+            renderer.scale = 2
+            let image = try #require(renderer.uiImage)
+            #expect(image.size.width == width)
+            let data = try #require(image.pngData())
+            let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? NSTemporaryDirectory()
+            let name = "today-\(Int(width))-\(type.isAccessibilitySize ? "ax" : "standard").png"
+            try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+            return image.size.height
+        }
+        let phone = try draw(width: 393, type: .large)
+        let large = try draw(width: 393, type: .accessibility5)
+        let narrow = try draw(width: 320, type: .accessibility5)
+        // 文字を大きくしても、見出し・日付・履歴と二つのボタンを小さい画面内に収める。
+        #expect(phone < large && large < 500)
+        #expect(narrow < 550)
+    }
+
     @Test func 幅の狭い画面では長い見出しとメモを店舗ごとに縦に並べる() throws {
         let daily = DashboardSection(
             title: "閉店日報", when: "2026-03-15",

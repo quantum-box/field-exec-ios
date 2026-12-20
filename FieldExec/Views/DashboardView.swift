@@ -125,11 +125,20 @@ struct DashboardView: View {
                         route.append(.days(source))
                     }
                     if let dashboard = source.dashboard {
-                        HStack {
-                            Text("表示中の営業日　\(model.displayDate)")
-                            Spacer()
-                            Text(model.current.map { Formatters.readAt($0.readAt, timeZone: FieldDay.timeZone) } ?? "読み込み中…")
+                        let day = Text("表示中の営業日　\(model.displayDate)")
+                        let time = Text(model.current.map { Formatters.readAt($0.readAt, timeZone: FieldDay.timeZone) } ?? "読み込み中…")
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                day
+                                Spacer()
+                                time
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                day
+                                time
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
@@ -183,31 +192,26 @@ struct TodayReportActions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ViewThatFits(in: .horizontal) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
                     HStack(alignment: .firstTextBaseline, spacing: 8) { heading }
+                    Spacer(minLength: 12)
+                    historyButton
+                }
+                HStack {
                     VStack(alignment: .leading, spacing: 2) { heading }
+                    Spacer(minLength: 12)
+                    historyButton
                 }
-                Spacer()
-                Button(action: history) {
-                    Label("履歴", systemImage: "calendar")
-                        .font(.subheadline).frame(minHeight: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    historyButton
                 }
-                .accessibilityLabel("過去の報告")
             }
-            HStack(spacing: 12) {
-                Button { open(.pdf) } label: {
-                    Label("PDF", systemImage: "doc.richtext")
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityLabel("今日の報告をPDFで見る")
-                Button { open(.xlsx) } label: {
-                    Label("Excel", systemImage: "tablecells")
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("今日の報告をExcelで見る")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { formats }
+                VStack(spacing: 12) { formats }
             }
             .font(.headline)
         }
@@ -215,6 +219,31 @@ struct TodayReportActions: View {
         .padding(.top, 4)
         .padding(.bottom, 16)
         .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+    }
+
+    private var historyButton: some View {
+        Button(action: history) {
+            Label("履歴", systemImage: "calendar")
+                .font(.subheadline).frame(minHeight: 44)
+        }
+        .accessibilityLabel("過去の報告")
+    }
+
+    @ViewBuilder private var formats: some View {
+        Button { open(.pdf) } label: {
+            Label("PDF", systemImage: "doc.richtext")
+                .fixedSize()
+                .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityLabel("今日の報告をPDFで見る")
+        Button { open(.xlsx) } label: {
+            Label("Excel", systemImage: "tablecells")
+                .fixedSize()
+                .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel("今日の報告をExcelで見る")
     }
 
     @ViewBuilder private var heading: some View {

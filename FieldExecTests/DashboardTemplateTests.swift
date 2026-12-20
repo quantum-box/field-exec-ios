@@ -47,6 +47,45 @@ struct DashboardTemplateTests {
         #expect(http.requests.count == 1)
     }
 
+    @Test func 割り当てた列は別の見出しの候補から外し解除すると戻す() {
+        var fields = ["ご来店人数": "customerCount", "引き継ぎ事項": "note"]
+        func keys(_ label: String) -> [String] {
+            DashboardTemplate.choices(for: label, matching: fields).map(\.key)
+        }
+        #expect(keys("ご来店人数").contains("customerCount"))
+        #expect(!keys("ご来店人数").contains("note"))
+        #expect(!keys("実績").contains("customerCount"))
+        fields["ご来店人数"] = nil
+        #expect(keys("実績").contains("customerCount"))
+        #expect(!keys("実績").contains("note"))
+    }
+
+    @Test func 書類の見出しを本人が指定した日報の列にだけ使う() throws {
+        let template = DemoFieldHTTP.sampleTemplate
+        var draft = DashboardDraft()
+        draft.siteIds = ["shop"]
+        draft.viewerUserIds = ["me"]
+        draft.workReport?.title = "閉店日報"
+        let fields = [
+            "実績": "netSales", "ご来店人数": "customerCount", "引き継ぎ事項": "note",
+            "書類にない列": "status", "翌日の天気": "weather",
+        ]
+        #expect(template.report(in: draft, matching: [:]) == nil)
+        let next = template.applying([], to: draft, matching: fields)
+        let report = try #require(next.workReport)
+        #expect(next.cards == ["work-report"] && next.tables.isEmpty)
+        #expect(report.title == "閉店日報")
+        #expect(report.columns.map(\.key) == ["netSales", "customerCount", "note", "status"])
+        #expect(report.columns.map(\.label) == ["実績", "ご来店人数", "引き継ぎ事項", "提出状況"])
+        #expect(next.viewerUserIds == ["me"] && next.siteIds == ["shop"] && next.problem == nil)
+        #expect(template.applying([], to: next, matching: fields) == next)
+        draft.remove(0)
+        let added = template.applying(["sales"], to: draft, matching: ["予算": "netSales", "実績": "netSales"])
+        #expect(added.cards == ["work-report", "sales"])
+        #expect(added.workReport?.columns.map(\.key) == ["netSales", "status", "customerCount"])
+        #expect(added.problem == nil)
+    }
+
     @Test func 空の書類とサイズを超えた書類は送らない() async throws {
         let http = StubHTTP()
         let client = FeatureClient(http: http, tenant: tenant, onSessionExpired: {})

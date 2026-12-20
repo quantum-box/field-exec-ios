@@ -46,9 +46,43 @@ struct DashboardTemplate: Decodable, Sendable {
         }
     }
 
-    func applying(_ keys: Set<String>, to draft: DashboardDraft) -> DashboardDraft {
+    /// 表の見出しに加えて、自動で対応が付かなかった見出しも選べる。値や式は受け取らない。
+    var headings: [String] {
+        var seen = Set<String>()
+        let labels = tables.flatMap { $0.columns.map(\.label) } + unsupported
+        return labels.filter { label in
+            !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && label.unicodeScalars.count <= 30 &&
+                label.rangeOfCharacter(from: .controlCharacters) == nil && seen.insert(label).inserted
+        }
+    }
+
+    static func choices(for label: String, matching fields: [String: String]) -> [DashboardColumn] {
+        DashboardWorkReport.choices.filter { fields[label] == $0.key || !fields.values.contains($0.key) }
+    }
+
+    /// 本人が選んだ列だけを見出しの順に並べる。指定のない既存の列（提出状況を含む）は後ろに残す。
+    func report(in draft: DashboardDraft, matching fields: [String: String]) -> DashboardWorkReport? {
+        guard !fields.isEmpty else { return nil }
+        let choices = Set(DashboardWorkReport.choices.map(\.key))
+        var used = Set<String>()
+        let columns = headings.compactMap { label -> DashboardColumn? in
+            guard let key = fields[label], choices.contains(key), used.insert(key).inserted else { return nil }
+            return DashboardColumn(key: key, label: label)
+        }
+        guard !columns.isEmpty else { return nil }
+        var report = draft.workReport ?? .standard
+        report.columns = columns + report.columns.filter { !used.contains($0.key) }
+        return report
+    }
+
+    func applying(_ keys: Set<String>, to draft: DashboardDraft,
+                  matching fields: [String: String] = [:]) -> DashboardDraft {
         var next = draft
         if next.name == DashboardDraft().name, !name.isEmpty { next.name = name }
+        if let report = report(in: draft, matching: fields) {
+            next.workReport = report
+            if !next.cards.contains("work-report") { next.cards.append("work-report") }
+        }
         for item in suggestions where keys.contains(item.key) {
             switch item {
             case .card where !next.cards.contains(item.key): next.cards.append(item.key)

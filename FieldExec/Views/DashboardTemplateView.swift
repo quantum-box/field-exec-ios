@@ -10,6 +10,7 @@ struct DashboardTemplateView: View {
     @State private var reading = false
     @State private var preview: DashboardTemplate?
     @State private var selected = Set<String>()
+    @State private var fields: [String: String] = [:]
     @State private var error: String?
 
     private static let types: [UTType] = [.pdf, .png, .jpeg] +
@@ -64,6 +65,7 @@ struct DashboardTemplateView: View {
             do {
                 file = try result.get()
                 preview = nil
+                fields = [:]
                 error = nil
             } catch { self.error = "ファイルを開けませんでした。" }
         }
@@ -104,10 +106,30 @@ struct DashboardTemplateView: View {
             if case .table = card { return selected.contains(card.key) }
             return false
         }.count
-        let overLimit = model.draft.cards.count + selected.count > 12 || model.draft.tables.count + addTables > 6
+        let report = preview.report(in: model.draft, matching: fields)
+        let addReport = report != nil && !model.draft.cards.contains("work-report")
+        let count = model.draft.cards.count + selected.count + (addReport ? 1 : 0)
+        let overLimit = count > 12 || model.draft.tables.count + addTables > 6
+        if !preview.headings.isEmpty {
+            Section {
+                NavigationLink {
+                    ReportTemplateColumns(headings: preview.headings, fields: $fields)
+                } label: {
+                    LabeledContent("日報に使う見出し", value: "\(fields.count)列")
+                }
+                if let report {
+                    Text((["店舗"] + report.columns.map(\.label)).joined(separator: "・"))
+                        .font(.footnote)
+                }
+            } footer: {
+                Text("書類の見出しに、日報のどの数字やメモを載せるか選べます。")
+            }
+        }
         Section {
             if cards.isEmpty {
-                Text("新たに追加できるカードはありません。日報の列は編集画面で選べます。")
+                Text(preview.headings.isEmpty
+                     ? "追加できるカードはありません。日報の列は編集画面で選べます。"
+                     : "ほかに追加できるカードはありません。日報の見出しだけを反映できます。")
             }
             ForEach(cards, id: \.key) { card in
                 Toggle(isOn: Binding(get: { selected.contains(card.key) }, set: { enabled in
@@ -125,24 +147,56 @@ struct DashboardTemplateView: View {
         } header: {
             Text(preview.name.nilIfEmpty ?? "追加するカード")
         } footer: {
-            Text("いまのカードの後ろに追加します。日付と共有先は変わりません。見出しや並びは保存する前に編集できます。")
+            if !cards.isEmpty {
+                Text("いまのカードの後ろに追加します。日付と共有先は変わりません。見出しや並びは保存する前に編集できます。")
+            }
         }
         let supported = Set(preview.suggestions.map(\.key))
-        let skipped = preview.unsupported + preview.cards.filter { !supported.contains($0) }
+        let skipped = preview.unsupported.filter { fields[$0] == nil } + preview.cards.filter { !supported.contains($0) }
         if !skipped.isEmpty {
-            Section("読み取ったうち、追加できない項目") {
+            Section("使わない項目") {
                 Text(skipped.joined(separator: "・"))
             }
         }
-        if !cards.isEmpty {
+        if !cards.isEmpty || !preview.headings.isEmpty {
             if overLimit {
                 Text("合計でカード12枚、店舗別の表6枚までです。追加する項目を減らしてください。").foregroundStyle(.red)
             }
-            Button("選んだカードを追加") {
-                model.draft = preview.applying(selected, to: model.draft)
+            Button("選んだ内容を反映") {
+                model.draft = preview.applying(selected, to: model.draft, matching: fields)
                 dismiss()
             }
-            .disabled(selected.isEmpty || overLimit)
+            .disabled((selected.isEmpty && report == nil) || overLimit)
         }
+    }
+}
+
+private struct ReportTemplateColumns: View {
+    let headings: [String]
+    @Binding var fields: [String: String]
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(headings, id: \.self) { label in
+                    Picker(label, selection: Binding(
+                        get: { fields[label] ?? "" },
+                        set: { key in
+                            if key.isEmpty { fields[label] = nil }
+                            else if !fields.values.contains(key) { fields[label] = key }
+                        }
+                    )) {
+                        Text("使わない").tag("")
+                        ForEach(DashboardTemplate.choices(for: label, matching: fields)) { column in
+                            Text(column.label).tag(column.key)
+                        }
+                    }
+                }
+            } footer: {
+                Text("同じ項目は一度だけ選べます。別の見出しに移すときは、先に「使わない」に戻してください。選んだ列は日報の先頭に並び、保存前に並べ替えられます。")
+            }
+        }
+        .navigationTitle("日報に使う見出し")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

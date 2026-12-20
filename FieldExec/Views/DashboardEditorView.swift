@@ -115,12 +115,12 @@ struct DashboardEditorView: View {
         switch card {
         case .workReport:
             NavigationLink {
-                    let report = Binding<DashboardWorkReport>(
-                        get: { model.draft.workReport ?? .standard },
-                        set: { model.draft.workReport = $0 }
-                    )
-                    DashboardColumns(title: report.title, columns: report.columns)
-                } label: { Text(card.title) }
+                let report = Binding<DashboardWorkReport>(
+                    get: { model.draft.workReport ?? .standard },
+                    set: { model.draft.workReport = $0 }
+                )
+                DashboardColumns(title: report.title, columns: report.columns)
+            } label: { Text(card.title) }
         case .table(let table) where table.id.hasPrefix("table-"):
             if let index = model.draft.tables.firstIndex(where: { $0.id == table.id }) {
                 NavigationLink {

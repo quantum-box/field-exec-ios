@@ -32,7 +32,7 @@ struct DemoFieldHTTP: FieldHTTP {
         tables: [.init(id: "table-1", title: "本日の予算と売上",
                        columns: [.init(key: "dayBudget", label: "予算"), .init(key: "daySales", label: "実績")],
                        period: "day")],
-        unsupported: ["翌日の天気"]
+        unsupported: ["ご来店人数", "引き継ぎ事項", "翌日の天気"]
     )
 
     /// 今月の注文の見本。42 件、お客さまは 31 名。

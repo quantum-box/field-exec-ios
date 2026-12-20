@@ -21,7 +21,7 @@ struct DashboardEditorView: View {
                     ProgressView("設定を読み込み中…")
                 }
             }
-            .navigationTitle(model.target.id == "new" ? "ダッシュボードを作る" : "ダッシュボードを編集")
+            .navigationTitle(model.target.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -98,6 +98,9 @@ struct DashboardEditorView: View {
             } header: {
                 Text("共有")
             } footer: {
+                if case .duplicate = model.target {
+                    Text("元のダッシュボードの共有相手は引き継ぎません。")
+                }
                 Text(model.draft.viewerUserIds.isEmpty
                      ? "見る人を選ぶまで共有されません。"
                      : "数字は見る人の権限で読みます。店舗の選択は日報と店舗別の数字に適用されます。")

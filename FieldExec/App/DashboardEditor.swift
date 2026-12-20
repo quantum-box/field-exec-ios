@@ -1,14 +1,18 @@
 import Foundation
 import Observation
 
-enum DashboardEditorTarget: Identifiable {
+enum DashboardEditorTarget: Identifiable, Hashable {
     case new
     case edit(String)
+    case duplicate(String)
 
-    var id: String {
+    var id: Self { self }
+
+    var title: String {
         switch self {
-        case .new: "new"
-        case .edit(let id): id
+        case .new: "ダッシュボードを作る"
+        case .edit: "ダッシュボードを編集"
+        case .duplicate: "ダッシュボードを複製"
         }
     }
 }
@@ -58,6 +62,19 @@ struct DashboardDraft: Codable, Equatable, Sendable {
             }
         }
         return nil
+    }
+
+    /// 店舗の絞り込みは保ち、共有相手を引き継がない新規の下書きにする。
+    func duplicate() -> Self {
+        var copy = self
+        copy.id = nil
+        copy.viewerUserIds = []
+        let suffix = "（コピー）"
+        while copy.name.unicodeScalars.count + suffix.unicodeScalars.count > 40 {
+            copy.name.removeLast()
+        }
+        copy.name += suffix
+        return copy
     }
 
     mutating func remove(_ index: Int) {
@@ -134,15 +151,18 @@ final class DashboardEditor {
     func load() async {
         failure = nil
         do {
-            if case .edit(let id) = target {
+            switch target {
+            case .new: break
+            case .duplicate(let id): draft = try await saved(id).duplicate()
+            case .edit(let id):
                 draft = try await saved(id)
                 original = draft
             }
             let list = try await client.get(Members.self, "/v1/field/iam/users")
             members = list.users.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-            if case .new = target, let email, !email.isEmpty,
-               let me = members.first(where: { $0.email?.lowercased() == email.lowercased() }) {
-                draft.viewerUserIds = [me.id]
+            if original == nil, let email, !email.isEmpty {
+                let matches = members.filter { $0.email?.lowercased() == email.lowercased() }
+                if matches.count == 1, let me = matches.first { draft.viewerUserIds = [me.id] }
             }
             sites = try? await client.get(Sites.self, WorkReportModel.path + "/sites").sites
             loaded = true
@@ -162,7 +182,7 @@ final class DashboardEditor {
             let method: String
             let path: String
             switch target {
-            case .new:
+            case .new, .duplicate:
                 method = "POST"
                 path = FieldAPI.adminDashboardsPath
             case .edit(let id):

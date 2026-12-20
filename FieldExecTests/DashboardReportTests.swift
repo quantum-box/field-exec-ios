@@ -350,6 +350,40 @@ struct DashboardReportTests {
         #expect(!sheet.contains("別の店舗"))
     }
 
+    @Test func 複製は列と店舗を保ち元の共有先を外して新しく保存する() async throws {
+        let http = StubHTTP()
+        http.bodies[FieldAPI.adminDashboardsPath] = layout.replacingOccurrences(of: #"["me"]"#, with: #"["me","other"]"#)
+        http.bodies["/v1/field/iam/users"] = #"{"users":[{"id":"me","email":"me@example.com"},{"id":"other","email":"other@example.com"}]}"#
+        let editor = DashboardEditor(target: .duplicate("d1"), client: client(http), email: "Me@example.com")
+        await editor.load()
+        #expect(editor.loaded && editor.draft.id == nil)
+        #expect(editor.draft.name == "本部の日報（コピー）")
+        #expect(editor.draft.viewerUserIds == ["me"])
+        #expect(editor.draft.siteIds == ["a", "b"])
+        #expect(editor.draft.workReport?.columns.map(\.label) == ["状況", "来店数", "売上", "採用"])
+        #expect(http.requests.allSatisfy { $0.method == "GET" })
+        editor.draft.name = "店長用の日報"
+        http.bodies[FieldAPI.adminDashboardsPath] = #"{"id":"d2"}"#
+        let id = await editor.save()
+        #expect(id == "d2")
+        let request = try #require(http.requests.last)
+        #expect(request.method == "POST" && request.path == FieldAPI.adminDashboardsPath)
+        let saved = try JSONDecoder().decode(DashboardDraft.self, from: try #require(request.body))
+        #expect(saved == editor.draft)
+    }
+
+    @Test func 同じメールの人が複数いるときは複製の共有先を選ばない() async throws {
+        let http = StubHTTP()
+        let name = String(repeating: "店", count: 40)
+        http.bodies[FieldAPI.adminDashboardsPath] = layout.replacingOccurrences(of: "本部の日報", with: name)
+        http.bodies["/v1/field/iam/users"] = #"{"users":[{"id":"me","email":"same@example.com"},{"id":"other","email":"same@example.com"}]}"#
+        let editor = DashboardEditor(target: .duplicate("d1"), client: client(http), email: "same@example.com")
+        await editor.load()
+        #expect(editor.loaded && editor.draft.viewerUserIds.isEmpty)
+        #expect(editor.draft.name.hasSuffix("（コピー）") && editor.draft.problem == nil)
+        #expect(editor.draft.name.unicodeScalars.count == 40)
+    }
+
     @Test func 編集は管理用の共有先と店舗を維持し他の変更を上書きしない() async throws {
         let http = StubHTTP()
         http.bodies[FieldAPI.adminDashboardsPath] = layout.replacingOccurrences(of: #"["me"]"#, with: #"["me","other"]"#)

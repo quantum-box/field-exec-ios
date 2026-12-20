@@ -28,13 +28,16 @@ struct DashboardView: View {
                             Menu {
                                 Button("新しく作る", systemImage: "plus") { editor = .new }
                                 if let dashboard = model.selected?.dashboard {
-                                    Button("このダッシュボードを編集", systemImage: "pencil") {
+                                    Button("この画面を編集", systemImage: "pencil") {
                                         editor = .edit(dashboard.id)
+                                    }
+                                    Button("複製して作る", systemImage: "doc.on.doc") {
+                                        editor = .duplicate(dashboard.id)
                                     }
                                 }
                                 let others = (model.features.managedDashboards ?? []).filter { $0.id != model.selected?.dashboardId }
                                 if !others.isEmpty {
-                                    Menu("ほかのダッシュボードを編集", systemImage: "list.bullet") {
+                                    Menu("ほかの画面を編集", systemImage: "list.bullet") {
                                         ForEach(others) { item in
                                             Button(item.name) { editor = .edit(item.id) }
                                         }

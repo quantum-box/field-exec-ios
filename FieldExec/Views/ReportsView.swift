@@ -13,9 +13,9 @@ struct ExcelPreview: View {
     @State private var model: ReportFileModel
     let day: ReportDay
 
-    init(day: ReportDay, source: ReportSource, client: FeatureClient) {
+    init(day: ReportDay, source: ReportSource, dashboard: DashboardModel) {
         self.day = day
-        _model = State(initialValue: ReportFileModel(client: client, day: day, source: source))
+        _model = State(initialValue: dashboard.reportFile(day: day, source: source))
     }
 
     var body: some View {
@@ -121,7 +121,7 @@ struct ReportDayRow: View {
 }
 
 /// 1 日分のレポート。店舗別の日次PLは、まずスマホで読む表を出し、上で PDF に切り替えられる。
-/// PDF はつまんで拡大でき、共有と Excel で開くことができる。ダッシュボードは PDF だけ。
+/// PDF はつまんで拡大でき、共有や Excel での表示もできる。
 struct ReportFileView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case table = "表"
@@ -135,11 +135,11 @@ struct ReportFileView: View {
     let source: ReportSource
     let client: FeatureClient
 
-    init(day: ReportDay, source: ReportSource = .whole, client: FeatureClient, initial: ReportFormat? = nil) {
+    init(day: ReportDay, source: ReportSource, dashboard: DashboardModel, initial: ReportFormat? = nil) {
         self.day = day
         self.source = source
-        self.client = client
-        _model = State(initialValue: ReportFileModel(client: client, day: day, source: source))
+        self.client = dashboard.client
+        _model = State(initialValue: dashboard.reportFile(day: day, source: source))
         // 月末だけの一覧から開いたときも、表はその日の数字で出す。
         _mode = State(initialValue: source.dashboardId == nil && initial != .pdf ? .table : .pdf)
     }

@@ -286,12 +286,15 @@ final class ReportFileModel {
     private let files: ReportFiles
     private let day: ReportDay
     private let source: ReportSource
+    private let onDashboardRead: (DashboardSnapshot) -> Void
 
-    init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared) {
+    init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared,
+         onDashboardRead: @escaping (DashboardSnapshot) -> Void = { _ in }) {
         self.client = client
         self.day = day
         self.source = source
         self.files = files
+        self.onDashboardRead = onDashboardRead
     }
 
     func readPDF() async {
@@ -339,6 +342,7 @@ final class ReportFileModel {
             let snapshot = await DashboardSnapshot.read(dashboard, day: date, http: client.http, tenant: client.tenant)
             try Task.checkCancellation()
             guard visit == files.visit else { throw CancellationError() }
+            onDashboardRead(snapshot)
             try snapshot.checkForExport()
             data = try await client.send("POST", DashboardDocument.path,
                                          body: snapshot.document(format: format), accept: "*/*")

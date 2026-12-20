@@ -65,6 +65,17 @@ final class DashboardModel {
         snapshot = next
     }
 
+    /// ファイル用に読み直した数字を、同じ配置・営業日の画面にも使う。履歴の別の日は持ち込まない。
+    func reportFile(day: ReportDay, source: ReportSource, files: ReportFiles = .shared) -> ReportFileModel {
+        ReportFileModel(client: client, day: day, source: source, files: files) { [weak self] latest in
+            guard let self, latest.dashboard == selected?.dashboard,
+                  latest.businessDate == displayDate else { return }
+            // ファイルを開く前に始めた画面の読み込みで上書きさせない。
+            request += 1
+            snapshot = latest
+        }
+    }
+
     /// 通知は旧レポートの許可があれば従来どおり日次 PL へ、それ以外は共有範囲のまま開く。
     func notificationRoute(date: String) -> ReportRoute? {
         guard let day = FieldDay.date(ymd: date), FieldDay.ymd(day) == date else { return nil }

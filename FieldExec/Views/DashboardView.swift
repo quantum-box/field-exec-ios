@@ -57,9 +57,9 @@ struct DashboardView: View {
                             .navigationTitle(source.name)
                             .navigationBarTitleDisplayMode(.inline)
                     case let .file(source, day, .xlsx):
-                        ExcelPreview(day: day, source: source, client: model.client)
+                        ExcelPreview(day: day, source: source, dashboard: model)
                     case let .file(source, day, format):
-                        ReportFileView(day: day, source: source, client: model.client, initial: format)
+                        ReportFileView(day: day, source: source, dashboard: model, initial: format)
                     }
                 }
         }

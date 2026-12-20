@@ -156,6 +156,45 @@ struct DashboardReportTests {
         #expect(!json.contains("別の店舗") && !json.contains("北口店") && !json.contains("前日分"))
     }
 
+    @Test(arguments: [ReportFormat.pdf, .xlsx])
+    func 同じ日のファイルで取り下げを反映し履歴の別の日は画面に持ち込まない(format: ReportFormat) async throws {
+        let http = StubHTTP()
+        http.bodies[FieldAPI.myFeaturesPath] = #"{"features":["executive-dashboard"]}"#
+        http.bodies[FieldAPI.myDashboardsPath] = layout
+        http.bodies[overview] = figures
+        http.setFile(try reportSample(format), path: DashboardDocument.path)
+        let features = FeaturesModel(http: http, tenant: company, onSessionExpired: {})
+        await features.refresh()
+        let dashboard = DashboardModel(client: client(http), features: features)
+        let date = try #require(FieldDay.date(ymd: "2026-04-01"))
+        await dashboard.read(now: date)
+        let source = try #require(dashboard.selected)
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { files.clear() }
+
+        func preview(_ ymd: String) async throws {
+            let file = dashboard.reportFile(day: .init(ymd: ymd, sales: nil), source: source, files: files)
+            if format == .pdf {
+                await file.readPDF()
+                guard case .ready = file.pdf else { Issue.record("PDF がありません"); return }
+            } else {
+                await file.openExcel()
+                #expect(file.excel != nil)
+            }
+        }
+
+        try await preview("2026-03-31")
+        #expect(dashboard.current?.tables["work-report"]?.rows.first?.cells[3] == .amount(12345))
+        http.bodies[overview] = #"""
+        {"days":[{"siteId":"a","siteName":"本店","businessDate":"2026-04-01","indicator":"drafting",
+          "report":{"templateKey":"basic","netSalesMinor":null,"customerCount":null}}]}
+        """#
+        try await preview("2026-04-01")
+        let first = try #require(dashboard.current?.tables["work-report"]?.rows.first)
+        #expect(first.cells == [.text("本店"), .text("入力中（未提出）"), .amount(nil), .amount(nil), .text("—")])
+        #expect(http.requests.filter { $0.path == overview }.count == 3)
+    }
+
     @Test func 日報だけの履歴と閲覧制限で経理APIにフォールバックしない() async throws {
         let http = StubHTTP()
         http.failures[overview] = .forbidden

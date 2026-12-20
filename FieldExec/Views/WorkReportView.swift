@@ -3,8 +3,11 @@ import SwiftUI
 struct WorkReportView: View {
     @State private var model: WorkReportModel
     let tenant: Tenant
+    let target: WorkReportTarget?
+    @Environment(\.dismiss) private var dismiss
 
-    init(tenant: Tenant, client: FeatureClient, user: String) {
+    init(tenant: Tenant, client: FeatureClient, user: String, target: WorkReportTarget? = nil) {
+        self.target = target
         self.tenant = tenant
         _model = State(initialValue: WorkReportModel(client: client, user: user))
     }
@@ -15,12 +18,12 @@ struct WorkReportView: View {
                 switch model.load {
                 case .noSite:
                     ProblemView(message: "日報を入力できるお店がありません。管理者にお店の担当を設定してもらってください。") {
-                        await model.start()
+                        await model.start(target: target)
                     }
                 case .forbidden:
-                    ProblemView(message: "日報を入力する権限がありません。管理者に確認してください。") { await model.start() }
+                    ProblemView(message: "日報を入力する権限がありません。管理者に確認してください。") { await model.start(target: target) }
                 case .failed:
-                    ProblemView(message: "日報を読めませんでした。電波の良い所でもう一度お試しください。") { await model.start() }
+                    ProblemView(message: "日報を読めませんでした。電波の良い所でもう一度お試しください。") { await model.start(target: target) }
                 case .loading where model.sites.isEmpty:
                     ProgressView("読み込み中…")
                 case .loading, .ready:
@@ -29,9 +32,15 @@ struct WorkReportView: View {
             }
             .navigationTitle("日報")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { AccountMenu(tenant: tenant) }
+            .toolbar {
+                if target != nil {
+                    ToolbarItem(placement: .confirmationAction) { Button("閉じる") { dismiss() } }
+                } else {
+                    AccountMenu(tenant: tenant)
+                }
+            }
         }
-        .task { if model.entry == nil { await model.start() } }
+        .task { if model.entry == nil { await model.start(target: target) } }
     }
 }
 

@@ -1,91 +1,63 @@
 import Foundation
 import Observation
 
-/// ダッシュボードの画面の状態：共有されたダッシュボード、選んでいるタブ、読んだ数字。
 @MainActor
 @Observable
 final class DashboardModel {
-    enum Load: Equatable {
-        case loading
-        case failed
-        case ready([ExecutiveDashboard])
-    }
-
-    private(set) var load: Load = .loading
-    private(set) var values: ExecutiveCardValues?
-    private(set) var readAt: Date?
+    let client: FeatureClient
+    let features: FeaturesModel
     var selectedId: String?
+    private(set) var snapshot: DashboardSnapshot?
+    private(set) var today = FieldDay.ymd(Date())
+    private var request = 0
 
-    private let api: FieldAPI
-    private let loader: ExecutiveCardLoader
-    private let tenant: TenantHeaders
-    private let onSessionExpired: @MainActor () -> Void
-    /// 前に読んだダッシュボードとカード。日次PLはダッシュボードごとにお店が違うので id も見る。
-    private var loaded: (id: String, cards: [DashboardCard])?
-
-    init(http: FieldHTTP, tenant: TenantHeaders, onSessionExpired: @escaping @MainActor () -> Void) {
-        self.api = FieldAPI(http: http)
-        self.loader = ExecutiveCardLoader(http: http, tenant: tenant)
-        self.tenant = tenant
-        self.onSessionExpired = onSessionExpired
+    init(client: FeatureClient, features: FeaturesModel, selectedId: String? = nil) {
+        self.client = client
+        self.features = features
+        self.selectedId = selectedId
     }
 
-    var dashboards: [ExecutiveDashboard] {
-        if case let .ready(dashboards) = load { return dashboards }
-        return []
+    var sources: [ReportSource] {
+        ReportSource.list(features.dashboards ?? [], access: features.access)
     }
 
-    var selected: ExecutiveDashboard? {
-        dashboards.first { $0.id == selectedId } ?? dashboards.first
+    var selected: ReportSource? {
+        let list = sources
+        return list.first { $0.id == selectedId } ?? list.first
     }
 
-    /// はじめて開いたとき。
-    func start() async {
-        guard load == .loading else { return }
-        await refresh()
+    var current: DashboardSnapshot? {
+        guard let snapshot, snapshot.dashboard == selected?.dashboard,
+              snapshot.businessDate == displayDate else { return nil }
+        return snapshot
     }
 
-    /// 引っぱって更新・アプリに戻ったとき。ダッシュボードの並びも数字も読み直す。
+    var displayDate: String {
+        let now = FieldDay.date(ymd: today) ?? Date()
+        return FieldDay.ymd((selected?.openOn ?? .today).businessDate(now: now))
+    }
+
     func refresh() async {
-        do {
-            let dashboards = try await api.listMyDashboards(tenant: tenant)
-            load = .ready(dashboards)
-        } catch FieldAPIError.unauthorized {
-            onSessionExpired()
-            return
-        } catch {
-            // 一度読めていたら、前の画面を残す。
-            if case .ready = load {} else { load = .failed }
-            return
-        }
-        await loadValues(force: true)
+        await features.refresh()
+        await read()
     }
 
-    func select(_ id: String) async {
-        selectedId = id
-        await loadValues(force: false)
+    func read(now: Date = Date(), force: Bool = true) async {
+        request += 1
+        let requested = request
+        today = FieldDay.ymd(now)
+        guard let dashboard = selected?.dashboard else { snapshot = nil; return }
+        if !force, let current, now.timeIntervalSince(current.readAt) < 300 { return }
+        let next = await DashboardSnapshot.read(dashboard, day: dashboard.openOn.businessDate(now: now),
+                                                http: client.http, tenant: client.tenant, now: now)
+        guard !Task.isCancelled, request == requested, dashboard == selected?.dashboard else { return }
+        snapshot = next
     }
 
-    /// 前に読んでから時間がたっていたら読み直す。
-    func refreshIfStale(after interval: TimeInterval = 300) async {
-        guard let readAt, Date().timeIntervalSince(readAt) > interval else { return }
-        await refresh()
-    }
-
-    private func loadValues(force: Bool) async {
-        guard let cards = selected?.cards else {
-            values = [:]
-            readAt = Date()
-            return
-        }
-        let id = selected?.id ?? ""
-        if !force, let loaded, loaded.id == id, loaded.cards == cards { return }
-        loaded = (id, cards)
-        if !force { values = nil }
-        let next = await loader.load(cards.compactMap(\.cardID), dashboardId: id)
-        // 読んでいる間にタブを替えたら、古い結果は捨てる。
-        guard selected?.id == id, selected?.cards == cards else { return }
-        values = next
-        readAt = Date()
+    /// 通知は旧レポートの許可があれば従来どおり日次 PL へ、それ以外は共有範囲のまま開く。
+    func notificationRoute(date: String) -> ReportRoute? {
+        guard let day = FieldDay.date(ymd: date), FieldDay.ymd(day) == date else { return nil }
+        let source = features.access.reports ? ReportSource.whole : selected
+        return source.map { .file($0, ReportDay(ymd: date, sales: nil)) }
     }
 }

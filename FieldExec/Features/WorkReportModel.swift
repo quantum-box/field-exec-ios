@@ -40,6 +40,13 @@ struct ReportDraftStore {
     }
 }
 
+struct WorkReportTarget: Identifiable, Sendable, Equatable {
+    let siteId: String
+    let date: String
+    let template: String?
+    var id: String { "\(siteId):\(date):\(template ?? "")" }
+}
+
 @MainActor
 @Observable
 final class WorkReportModel {
@@ -91,11 +98,20 @@ final class WorkReportModel {
         entry.map { form.issues($0.template, attachments: attachments.count) } ?? []
     }
 
-    func start() async {
+    func start(target: WorkReportTarget? = nil) async {
         struct Page: Decodable { let sites: [ReportSite] }
         await reading {
             let page = try await client.get(Page.self, Self.path + "/sites")
             sites = page.sites
+            if let target, siteId.isEmpty {
+                guard let selected = sites.first(where: { $0.id == target.siteId }),
+                      target.date <= selected.currentBusinessDate,
+                      target.template == nil || selected.templates.contains(where: { $0.key == target.template })
+                else { throw FieldAPIError.forbidden }
+                siteId = selected.id
+                businessDate = target.date
+                templateKey = target.template ?? selected.templates.first?.key ?? ""
+            }
             guard let first = site ?? sites.first else {
                 load = .noSite
                 return

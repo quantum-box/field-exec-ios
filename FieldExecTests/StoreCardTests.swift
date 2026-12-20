@@ -94,7 +94,7 @@ struct StoreCardTests {
         let cards = try FieldAPI.decodeDashboards(Data(json.utf8))[0].cards
         #expect(cards == [
             .card(.headline),
-            .webOnly(id: "store-pl", title: "店舗別の日次PL"),
+            .table(.overview),
             .webOnly(id: "table-abc", title: "店長会の表"),
             .webOnly(id: "table-x", title: "店舗別の表"),
             .webOnly(id: "next-year-card", title: "このカード"),

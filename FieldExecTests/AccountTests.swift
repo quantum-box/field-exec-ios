@@ -36,6 +36,32 @@ struct AccountTests {
         #expect(app.phase == .ready(Self.tenant("t-a")))
     }
 
+    @Test func 選んだダッシュボードは人と会社ごとに覚えてサインアウトで消す() async throws {
+        let (app, vault, defaults) = makeApp()
+        let first = Self.tenant("t-a")
+        let other = Self.tenant("t-b")
+        await app.bootstrap()
+        try await app.didSignIn(Self.tokens(sub: "u-a", email: "a@example.com"))
+        app.choose(first)
+        app.rememberDashboard("daily", for: first)
+        app.choose(other)
+        app.rememberDashboard("monthly", for: other)
+        let again = AppModel(config: config, defaults: defaults, vault: vault)
+        await again.bootstrap()
+        #expect(again.lastDashboard(for: first) == "daily")
+        #expect(again.lastDashboard(for: other) == "monthly")
+        try await again.didSignIn(Self.tokens(sub: "u-b", email: "b@example.com"))
+        again.choose(first)
+        #expect(again.lastDashboard(for: first) == nil)
+        again.rememberDashboard("sales", for: first)
+        again.switchAccount(to: "u-a")
+        #expect(again.lastDashboard(for: first) == "daily")
+        await again.signOut()
+        #expect(again.lastDashboard(for: first) == "sales")
+        try await again.didSignIn(Self.tokens(sub: "u-a", email: "a@example.com"))
+        #expect(again.lastDashboard(for: first) == nil)
+    }
+
     @Test func 同じ人で入り直しても二重にならない() async throws {
         let (app, vault, _) = makeApp()
         await app.bootstrap()

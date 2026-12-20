@@ -7,6 +7,18 @@ actor DemoStore {
     private var attendance: [String: [[String: Any]]] = [:]
     private var reports: [String: [String: Any]] = [:]
 
+    private var dashboards = [
+        DashboardDraft(id: "d0", viewerUserIds: ["me"]),
+        DashboardDraft(id: "d1", name: "毎朝の数字",
+                       cards: ["sales", "gross-profit", "cash-balance", "store-sales", "receivables", "table-1"],
+                       tables: [.init(id: "table-1", title: "売上管理", columns: [.init(key: "daySales", label: "当日売上")])],
+                       viewerUserIds: ["me"], openOn: "yesterday", workReport: nil),
+        DashboardDraft(id: "d2", name: "お店の数字",
+                       cards: ["headline", "day-sales", "budget-rate", "pace", "last-year", "fl-rate", "store-profit",
+                               "sales-trend", "store-alerts", "store-ranking", "store-pl"],
+                       viewerUserIds: ["me"], openOn: "yesterday", workReport: nil),
+    ]
+
     func answer(_ request: FieldRequest, now: Date) throws -> Data? {
         let query = Dictionary(request.query.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
         let company = request.tenant.operatorId
@@ -16,6 +28,64 @@ actor DemoStore {
             body = ["features": request.tenant.operatorId == DemoFieldHTTP.tenant.id
                 ? AppFeature.allCases.map(\.rawValue)
                 : [AppFeature.timecard, .myShifts, .workReports].map(\.rawValue)]
+        case ReportsModel.path:
+            if let id = query["dashboardId"] {
+                guard let selected = dashboards.first(where: { $0.id == id && $0.viewerUserIds.contains("me") }) else {
+                    throw FieldAPIError.forbidden
+                }
+                return try DemoReport.answer(request.query, dashboard: selected)
+            }
+            return try DemoReport.answer(request.query)
+        case FieldAPI.myDashboardsPath:
+            let mine = dashboards.filter { $0.viewerUserIds.contains("me") }
+            return try JSONEncoder().encode(["dashboards": mine])
+        case FieldAPI.adminDashboardsPath where request.method == "GET":
+            return try JSONEncoder().encode(["dashboards": dashboards])
+        case FieldAPI.adminDashboardsPath where request.method == "POST":
+            var next = try FieldJSON.decode(DashboardDraft.self, from: request.body ?? Data())
+            next.id = UUID().uuidString
+            dashboards.append(next)
+            return try JSONEncoder().encode(next)
+        case let path where path.hasPrefix(FieldAPI.adminDashboardsPath + "/") && request.method == "PUT":
+            let id = String(path.dropFirst(FieldAPI.adminDashboardsPath.count + 1))
+            guard let index = dashboards.firstIndex(where: { $0.id == id }) else { throw FieldAPIError.http(404) }
+            var next = try FieldJSON.decode(DashboardDraft.self, from: request.body ?? Data())
+            next.id = id
+            dashboards[index] = next
+            return try JSONEncoder().encode(next)
+        case "/v1/field/iam/users":
+            body = ["users": [["id": "me", "name": "自分", "email": "demo@example.com"]]]
+        case "/v1/erp/work-reports/overview":
+            let date = query["from"] ?? FieldDay.ymd(now)
+            let sites = [("s2", "本店"), ("s3", "商店街店"), ("s1", "駅前店")]
+            let days = sites.map { site, name -> [String: Any] in
+                var day: [String: Any] = [
+                    "siteId": site, "siteName": name, "businessDate": date, "indicator": "not_submitted",
+                ]
+                guard let saved = sampleOrSaved(company: company, site: site, date: date) else { return day }
+                let submitted = saved["status"] as? String != "draft"
+                day["indicator"] = submitted ? saved["status"] : "drafting"
+                guard submitted else { return day }
+                let entries = saved["revisions"] as? [[String: Any]]
+                let content = entries?.last?["content"] as? [String: Any]
+                let values = content?["measures"] as? [String: Any]
+                var report: [String: Any] = ["templateKey": "daily", "proxy": false]
+                if let gross = values?["grossSalesMinor"] as? Int {
+                    report["netSalesMinor"] = gross - (values?["discountMinor"] as? Int ?? 0)
+                        - (values?["refundMinor"] as? Int ?? 0)
+                }
+                report["customerCount"] = values?["customerCount"]
+                if query["includeMeasures"] == "true" {
+                    for key in ["grossSalesMinor", "discountMinor", "refundMinor", "transactionCount", "groupCount"] {
+                        report[key] = values?[key]
+                    }
+                }
+                if query["includeNote"] == "true" { report["note"] = content?["note"] }
+                report["adoptionStatus"] = day["indicator"] as? String == "confirmed" ? "adopted" : "not_attempted"
+                day["report"] = report
+                return day
+            }
+            body = ["days": days]
         case "/v1/erp/hrm/me/attendance":
             body = ["items": (attendance[company] ?? []) + [yesterday(now)]]
         case "/v1/erp/hrm/me/shifts":
@@ -25,11 +95,11 @@ actor DemoStore {
             let items = reservations(from: query["from"].flatMap(ISODate.parse) ?? now)
             body = ["items": query["limit"] == "1" ? [] : items, "total": items.count]
         case "/v1/erp/work-reports/sites":
-            body = ["sites": [site("s1", "駅前店", now), site("s2", "本店", now)]]
+            body = ["sites": [site("s1", "駅前店", now), site("s2", "本店", now), site("s3", "商店街店", now)]]
         case "/v1/erp/work-reports/entry":
-            let key = "\(company):\(query["siteId"] ?? ""):\(query["businessDate"] ?? "")"
+            let value = sampleOrSaved(company: company, site: query["siteId"] ?? "", date: query["businessDate"] ?? "")
             var entry: [String: Any] = ["template": Self.template, "plannedStatus": "open"]
-            if let report = reports[key] { entry["report"] = ["report": report] }
+            if let report = value { entry["report"] = ["report": report] }
             body = entry
         case "/v1/erp/work-reports" where request.method == "POST":
             body = ["report": saveReport(request), "issues": [], "unchanged": false] as [String: Any]
@@ -61,6 +131,24 @@ actor DemoStore {
             items[0] = open
         }
         return items[0]
+    }
+
+    private func sampleOrSaved(company: String, site: String, date: String) -> [String: Any]? {
+        let key = "\(company):\(site):\(date)"
+        if let saved = reports[key] { return saved }
+        guard site == "s2" || site == "s3", company == DemoFieldHTTP.tenant.id else { return nil }
+        let values: [String: Any] = [
+            "currency": "JPY", "grossSalesMinor": site == "s2" ? DemoReport.mainStoreSales : 92000,
+            "customerCount": site == "s2" ? 72 : 48, "discountMinor": 0, "refundMinor": 0,
+            "transactionCount": site == "s2" ? 45 : 30, "groupCount": site == "s2" ? 36 : 22,
+            "taxLines": [], "payments": [],
+        ]
+        let content: [String: Any] = [
+            "measures": values, "attachments": [],
+            "note": site == "s2" ? "夕方に来店が集中しました。" : "午前中は雨でした。"
+        ]
+        return ["id": key, "status": site == "s2" ? "confirmed" : "submitted",
+                "version": 1, "revisions": [["content": content]]]
     }
 
     private func saveReport(_ request: FieldRequest) -> [String: Any] {

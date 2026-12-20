@@ -74,26 +74,26 @@ struct MainView: View {
 
     private static let moreTag = "more"
 
-    /// 通知から開いたとき、レポートのタブに切り替える。レポートを出さない人には、会社を開くだけ。
+    /// 通知から開いたとき、ダッシュボードに切り替える。
     private func showRequestedReport(_ features: [AppFeature]) {
         guard app.reportRequest != nil else { return }
-        guard features.contains(.reports) else {
+        guard features.contains(.executiveDashboard) else {
             app.reportRequest = nil
             return
         }
         let (_, more) = AppFeature.tabs(features)
-        if more.contains(.reports) {
+        if more.contains(.executiveDashboard) {
             selection = Self.moreTag
-            openedMore = .reports
+            openedMore = .executiveDashboard
         } else {
-            selection = AppFeature.reports.id
+            selection = AppFeature.executiveDashboard.id
         }
     }
 
     /// 集計が届いたことを知らせる通知は、レポートかダッシュボードを見る人にだけ聞く。
     private func startNotifications(_ features: [AppFeature]) {
         guard !app.isDemo, let accountId = app.accountId,
-              features.contains(.reports) || features.contains(.executiveDashboard)
+              features.contains(.executiveDashboard)
         else { return }
         let client = FeatureClient(
             http: app.http, tenant: app.headers(for: tenant), onSessionExpired: {}
@@ -131,8 +131,11 @@ struct MainView: View {
             onSessionExpired: { [app] in app.sessionExpired() }
         )
         switch feature {
-        case .executiveDashboard: DashboardView(tenant: tenant)
-        case .reports: ReportsView(tenant: tenant, client: client)
+        case .executiveDashboard, .reports:
+            if let model {
+                DashboardView(tenant: tenant, client: client, features: model, selectedId: app.lastDashboard(for: tenant))
+                    .id(model.access)
+            }
         case .timecard: TimecardView(tenant: tenant, client: client)
         case .myShifts: ShiftsView(tenant: tenant, client: client)
         case .workReports: WorkReportView(tenant: tenant, client: client, user: app.email ?? "")

@@ -7,6 +7,8 @@ let storeRowLimit = 8
 struct ExecutiveCardList: View {
     let cards: [DashboardCard]
     let values: ExecutiveCardValues?
+    var snapshot: DashboardSnapshot?
+    var onReport: ((WorkReportTarget) -> Void)?
 
     var body: some View {
         VStack(spacing: 12) {
@@ -18,6 +20,15 @@ struct ExecutiveCardList: View {
                     }
                 case let .card(id):
                     ExecutiveCardView(id: id, value: values?[id])
+                        .environment(\.cardPeriod, snapshot.map {
+                            id.periodLabel(day: $0.businessDate, scoped: !$0.dashboard.siteIds.isEmpty)
+                        })
+                case .workReport, .table:
+                    if let section = snapshot?.tables[card.key] {
+                        DashboardTableCard(section: section, onReport: onReport)
+                    } else {
+                        CardShell(title: card.title, when: "") { Quiet("読み込み中…") }
+                    }
                 }
             }
         }
@@ -72,7 +83,12 @@ private struct ProblemText: View {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var cardPeriod: String?
+}
+
 struct CardShell<Content: View>: View {
+    @Environment(\.cardPeriod) private var cardPeriod
     let title: String
     let when: String
     /// 読み上げで 1 つにまとめるか。押せる所のあるカードはまとめない。
@@ -97,7 +113,7 @@ struct CardShell<Content: View>: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text(when)
+                Text(cardPeriod ?? when)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -224,7 +240,7 @@ private struct StoreRowView: View {
 #Preview("見本") {
     ScrollView {
         ExecutiveCardList(
-            cards: [.card(.sales), .card(.grossProfit), .card(.storeSales), .card(.receivables), .webOnly(id: "store-pl", title: "店舗別の日次PL")],
+            cards: [.card(.sales), .card(.grossProfit), .card(.storeSales), .card(.receivables), .table(.overview)],
             values: [
                 .sales: .number(.ok(12_840_000)),
                 .grossProfit: .number(.ok(4_620_000), note: "粗利率 36.0%"),

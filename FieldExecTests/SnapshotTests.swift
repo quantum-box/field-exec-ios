@@ -10,10 +10,10 @@ struct SnapshotTests {
         let http = DemoFieldHTTP()
         let dashboards = try await FieldAPI(http: http).listMyDashboards(tenant: DemoFieldHTTP.headers)
         let dashboard = dashboards[index]
-        let ids = dashboard.cards.compactMap(\.cardID)
-        let values = await ExecutiveCardLoader(http: http, tenant: DemoFieldHTTP.headers)
-            .load(ids, dashboardId: dashboard.id)
-        #expect(values.count == ids.count)
+        let snapshot = await DashboardSnapshot.read(dashboard, day: dashboard.openOn.businessDate(now: Date()),
+                                                    http: http, tenant: DemoFieldHTTP.headers)
+        let sources = ReportSource.list(dashboards, access: DashboardAccess(cards: true, reports: true))
+        #expect(dashboard.cards.compactMap(\.cardID).allSatisfy { snapshot.values[$0] != nil })
 
         for scheme in [ColorScheme.light, .dark] {
             let screen = VStack(alignment: .leading, spacing: 12) {
@@ -25,8 +25,9 @@ struct SnapshotTests {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
-                DashboardTabs(dashboards: dashboards, selectedId: dashboard.id, onSelect: { _ in })
-                ExecutiveCardList(cards: dashboard.cards, values: values)
+                DashboardTabs(sources: sources, selectedId: dashboard.id, onSelect: { _ in })
+                TodayReportActions(today: FieldDay.ymd(Date()), open: { _ in }, history: {})
+                ExecutiveCardList(cards: dashboard.cards, values: snapshot.values, snapshot: snapshot)
             }
             .padding(16)
             .frame(width: 393)

@@ -2,79 +2,42 @@ import PDFKit
 import QuickLook
 import SwiftUI
 
-/// レポートのタブで開いた先。
+/// ダッシュボードから同じ履歴・プレビューに進む。Excel の直行では PDF を生成しない。
 enum ReportRoute: Hashable {
     case days(ReportSource)
-    case file(ReportSource, ReportDay)
+    case file(ReportSource, ReportDay, ReportFormat? = nil)
 }
 
-/// 管理者が作ったダッシュボードの表と、店舗別の日次PLを、いつもの PDF・Excel の形で見る画面。
-/// 表のあるダッシュボードが無ければ、日付の一覧から始める。
-struct ReportsView: View {
-    @Environment(AppModel.self) private var app
-    @State private var sources: ReportSourcesModel
-    @State private var route: [ReportRoute] = []
-    let tenant: Tenant
+struct ExcelPreview: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: ReportFileModel
+    let day: ReportDay
 
-    init(tenant: Tenant, client: FeatureClient) {
-        self.tenant = tenant
-        _sources = State(initialValue: ReportSourcesModel(client: client))
+    init(day: ReportDay, source: ReportSource, client: FeatureClient) {
+        self.day = day
+        _model = State(initialValue: ReportFileModel(client: client, day: day, source: source))
     }
 
     var body: some View {
-        NavigationStack(path: $route) {
-            Group {
-                switch sources.sources {
-                case nil: ProgressView("読み込み中…")
-                case let list? where list == [.whole]: ReportDaysView(source: .whole, client: sources.client)
-                case let list?: picker(list)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("レポート")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { AccountMenu(tenant: tenant) }
-            .navigationDestination(for: ReportRoute.self) { route in
-                switch route {
-                case let .days(source):
-                    ReportDaysView(source: source, client: sources.client)
-                        .navigationTitle(source.name)
-                        .navigationBarTitleDisplayMode(.inline)
-                case let .file(source, day):
-                    ReportFileView(day: day, source: source, client: sources.client)
-                }
+        @Bindable var model = model
+        Group {
+            if let failure = model.excelFailure {
+                ProblemView(message: failure) { await model.openExcel() }
+            } else {
+                ProgressView("Excel を開いています…")
             }
         }
-        .onChange(of: route) { _, route in
-            // ファイルを見ていないときは、端末に残さない。
-            if case .file = route.last { return }
-            ReportFiles.shared.clear()
+        .navigationTitle(day.label)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .quickLookPreview($model.excel)
+        .onChange(of: model.excel) { previous, current in
+            if previous != nil && current == nil { dismiss() }
         }
-        .onDisappear { ReportFiles.shared.clear() }
-        .task { await sources.refresh() }
-        // 通知から開いたときは、その日の店舗別の日次PLをすぐ出す。
-        .task(id: app.reportRequest?.businessDate) { openRequestedDay() }
-    }
-
-    private func openRequestedDay() {
-        guard let ymd = app.reportRequest?.businessDate else { return }
-        app.reportRequest = nil
-        route = [.file(.whole, ReportDay(ymd: ymd, sales: nil))]
-    }
-
-    private func picker(_ list: [ReportSource]) -> some View {
-        List {
-            Section {
-                ForEach(list) { source in
-                    NavigationLink(value: ReportRoute.days(source)) {
-                        Label(source.name, systemImage: source.dashboardId == nil ? "tablecells" : "doc.text")
-                    }
-                }
-            } footer: {
-                Text("管理者が作ったダッシュボードの表を、日ごとに PDF・Excel で見られます。")
-            }
+        .task {
+            guard model.excel == nil && model.excelFailure == nil else { return }
+            await model.openExcel()
         }
-        .refreshable { await sources.refresh() }
     }
 }
 
@@ -124,7 +87,9 @@ struct ReportDaysView: View {
             // ダッシュボードは上の題に名前が出ているので、見出しは全部の数字のときだけ。
             Section(model.source.dashboardId == nil ? model.title : "") {
                 ForEach(days) { day in
-                    NavigationLink(value: ReportRoute.file(model.source, day)) { ReportDayRow(day: day) }
+                    NavigationLink(value: ReportRoute.file(model.source, day)) {
+                        ReportDayRow(day: day, dashboard: model.source.dashboard != nil)
+                    }
                 }
             }
         }
@@ -134,12 +99,15 @@ struct ReportDaysView: View {
 
 struct ReportDayRow: View {
     let day: ReportDay
+    var dashboard = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(day.label)
             Spacer()
-            if day.monthly {
+            if dashboard {
+                Label("PDF", systemImage: "doc.text").font(.footnote).foregroundStyle(.secondary)
+            } else if day.monthly {
                 Text("月末までの数字").font(.footnote).foregroundStyle(.secondary)
             } else if let sales = day.sales {
                 Text(Formatters.jpy(Double(sales))).monospacedDigit()
@@ -147,7 +115,7 @@ struct ReportDayRow: View {
                 Text("売上の入力なし").font(.footnote)
             }
         }
-        .foregroundStyle(day.sales == nil && !day.monthly ? .secondary : .primary)
+        .foregroundStyle(!dashboard && day.sales == nil && !day.monthly ? .secondary : .primary)
         .accessibilityElement(children: .combine)
     }
 }
@@ -167,13 +135,13 @@ struct ReportFileView: View {
     let source: ReportSource
     let client: FeatureClient
 
-    init(day: ReportDay, source: ReportSource = .whole, client: FeatureClient) {
+    init(day: ReportDay, source: ReportSource = .whole, client: FeatureClient, initial: ReportFormat? = nil) {
         self.day = day
         self.source = source
         self.client = client
         _model = State(initialValue: ReportFileModel(client: client, day: day, source: source))
         // 月末だけの一覧から開いたときも、表はその日の数字で出す。
-        _mode = State(initialValue: source.dashboardId == nil ? .table : .pdf)
+        _mode = State(initialValue: source.dashboardId == nil && initial != .pdf ? .table : .pdf)
     }
 
     private var hasTable: Bool { source.dashboardId == nil }

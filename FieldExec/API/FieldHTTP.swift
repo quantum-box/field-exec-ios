@@ -13,6 +13,8 @@ struct FieldRequest: Sendable, Equatable {
     var tenant: TenantHeaders
     var body: Data?
     var accept = "application/json"
+    var contentType = "application/json"
+    var timeout: TimeInterval = 20
 }
 
 enum FieldAPIError: Error, Equatable {
@@ -60,7 +62,7 @@ struct LiveFieldHTTP: FieldHTTP {
         if !request.query.isEmpty { components?.queryItems = request.query }
         guard let url = components?.url else { throw FieldAPIError.invalidResponse }
 
-        var urlRequest = URLRequest(url: url, timeoutInterval: 20)
+        var urlRequest = URLRequest(url: url, timeoutInterval: request.timeout)
         urlRequest.httpMethod = request.method
         urlRequest.cachePolicy = .reloadIgnoringLocalCacheData
         urlRequest.setValue(request.accept, forHTTPHeaderField: "Accept")
@@ -69,7 +71,7 @@ struct LiveFieldHTTP: FieldHTTP {
         urlRequest.setValue(request.tenant.platformId, forHTTPHeaderField: "x-platform-id")
         if let body = request.body {
             urlRequest.httpBody = body
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            urlRequest.setValue(request.contentType, forHTTPHeaderField: "Content-Type")
         }
 
         let data: Data

@@ -58,7 +58,8 @@ enum ExecutiveCardKind: Sendable {
 /// ダッシュボードに並ぶ 1 枚。アプリで描けないカードも、並びのとおり場所を取る。
 enum DashboardCard: Sendable, Hashable {
     case card(ExecutiveCardID)
-    /// アプリではまだ描けないカード（表など）。「Web 版で見てください」と出す。
+    case table(DashboardTable)
+    case workReport(DashboardWorkReport)
     case webOnly(id: String, title: String)
 
     var cardID: ExecutiveCardID? {
@@ -66,24 +67,64 @@ enum DashboardCard: Sendable, Hashable {
         return nil
     }
 
-    /// Web 版にあって、アプリではまだ描けないカードの名前。
-    static let webOnlyTitles: [String: String] = [
-        "store-pl": "店舗別の日次PL",
-        "store-sales-table": "売上管理の表",
-        "store-fl-table": "FL管理の表",
-        "store-profit-table": "前年比・利益の表",
-    ]
+    var key: String {
+        switch self {
+        case .card(let id): id.rawValue
+        case .table(let table): table.id
+        case .workReport: "work-report"
+        case .webOnly(let id, _): id
+        }
+    }
 
-    /// ダッシュボードのカードの並び。知っている id はカードに、それ以外は「Web 版で見てください」にする。
-    /// 重なりは外す。`tables` は会社が列を選んだ表（id が `table-` で始まる）の名前。
-    static func layout(_ ids: [String], tables: [String: String] = [:]) -> [DashboardCard] {
+    var title: String {
+        switch self {
+        case .card(let id): id.definition.title
+        case .table(let table): table.title
+        case .workReport(let report): report.title
+        case .webOnly(_, let title): title
+        }
+    }
+
+    static func layout(_ ids: [String], tables: [DashboardTable] = [],
+                       workReport: DashboardWorkReport = .standard) -> [DashboardCard] {
         var seen = Set<String>()
         return ids.filter { seen.insert($0).inserted }.map { id in
             if let card = ExecutiveCardID(rawValue: id) { return .card(card) }
-            let title = tables[id] ?? webOnlyTitles[id] ?? (id.hasPrefix("table-") ? "店舗別の表" : "このカード")
-            return .webOnly(id: id, title: title)
+            if id == "work-report" { return .workReport(workReport) }
+            if let table = (tables + DashboardTable.presets).first(where: { $0.id == id }) {
+                if !table.columns.isEmpty { return .table(table) }
+                return .webOnly(id: id, title: table.title)
+            }
+            return .webOnly(id: id, title: id.hasPrefix("table-") ? "店舗別の表" : "このカード")
         }
     }
+}
+
+struct DashboardColumn: Codable, Sendable, Hashable, Identifiable {
+    var key: String
+    var label: String
+    var id: String { key }
+}
+
+struct DashboardWorkReport: Codable, Sendable, Hashable {
+    var title: String
+    var columns: [DashboardColumn]
+
+    static let choices: [DashboardColumn] = [
+        .init(key: "status", label: "提出状況"), .init(key: "netSales", label: "純売上（円）"),
+        .init(key: "customerCount", label: "客数（人）"), .init(key: "grossSales", label: "売上総額（円）"),
+        .init(key: "discount", label: "値引き（円）"), .init(key: "refund", label: "返品・返金（円）"),
+        .init(key: "transactionCount", label: "取引数（件）"), .init(key: "groupCount", label: "組数（組）"),
+        .init(key: "note", label: "メモ"), .init(key: "adoption", label: "営業実績への採用"),
+    ]
+    static let standard = Self(title: "日報", columns: Array(choices.prefix(3)))
+}
+
+struct DashboardTable: Codable, Sendable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var columns: [DashboardColumn]
+    var period = "mtd"
 }
 
 struct ExecutiveCardDefinition: Sendable, Equatable {

@@ -1,84 +1,165 @@
 import SwiftUI
 
-/// 会社の数字の画面（Web 版の「ダッシュボード」）。管理者が並べた数字を、縦 1 列で出す。数字は見る人の権限で読む。
+/// 共有されたカードと、その並びで読む今日の報告を一緒に出す。
 struct DashboardView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model: DashboardModel?
+    @State private var model: DashboardModel
+    @State private var route: [ReportRoute] = []
+    @State private var editor: DashboardEditorTarget?
+    @State private var entry: WorkReportTarget?
     let tenant: Tenant
 
+    init(tenant: Tenant, client: FeatureClient, features: FeaturesModel, selectedId: String? = nil) {
+        self.tenant = tenant
+        _model = State(initialValue: DashboardModel(client: client, features: features, selectedId: selectedId))
+    }
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if let model {
-                    DashboardContent(model: model)
-                } else {
-                    ProgressView()
+        NavigationStack(path: $route) {
+            content
+                .background(Color(.systemGroupedBackground))
+                .navigationTitle(model.selected?.name ?? "ダッシュボード")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if model.features.canManageDashboards {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                Button("新しく作る", systemImage: "plus") { editor = .new }
+                                if let dashboard = model.selected?.dashboard {
+                                    Button("このダッシュボードを編集", systemImage: "pencil") {
+                                        editor = .edit(dashboard.id)
+                                    }
+                                }
+                                let others = (model.features.managedDashboards ?? []).filter { $0.id != model.selected?.dashboardId }
+                                if !others.isEmpty {
+                                    Menu("ほかのダッシュボードを編集", systemImage: "list.bullet") {
+                                        ForEach(others) { item in
+                                            Button(item.name) { editor = .edit(item.id) }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label("ダッシュボードの設定", systemImage: "slider.horizontal.3")
+                            }
+                        }
+                    }
+                    AccountMenu(tenant: tenant)
+                }
+                .navigationDestination(for: ReportRoute.self) { page in
+                    switch page {
+                    case let .days(source):
+                        ReportDaysView(source: source, client: model.client)
+                            .navigationTitle(source.name)
+                            .navigationBarTitleDisplayMode(.inline)
+                    case let .file(source, day, .xlsx):
+                        ExcelPreview(day: day, source: source, client: model.client)
+                    case let .file(source, day, format):
+                        ReportFileView(day: day, source: source, client: model.client, initial: format)
+                    }
+                }
+        }
+        .sheet(item: $editor) { target in
+            DashboardEditorView(target: target, client: model.client, email: app.email) { id in
+                model.selectedId = id
+                editor = nil
+                Task { await model.refresh() }
+            }
+        }
+        .sheet(item: $entry, onDismiss: { Task { await model.read() } }) { target in
+            WorkReportView(tenant: tenant, client: model.client, user: app.email ?? "", target: target)
+        }
+        .onChange(of: route) { old, new in
+            if case .file = old.last, old.last != new.last { ReportFiles.shared.clear() }
+        }
+        .onChange(of: model.selectedId) { _, id in
+            if let id { app.rememberDashboard(id, for: tenant) }
+        }
+        .onChange(of: model.sources) { _, sources in
+            // 共有解除や店舗範囲の変更後に古い書類を開いておかない。
+            if let page = route.last {
+                switch page {
+                case .days(let source), .file(let source, _, _):
+                    if !source.isAvailable(in: sources) { route = [] }
                 }
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle(model?.selected?.name ?? "ダッシュボード")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { AccountMenu(tenant: tenant) }
         }
+        .onDisappear { ReportFiles.shared.clear() }
+        .task(id: model.selected) { await model.read(force: false) }
         .task {
-            // タブを行き来しても、読んだ数字と選んだタブを残す。
-            guard model == nil else { return }
-            let model = DashboardModel(
-                http: app.http,
-                tenant: app.headers(for: tenant),
-                onSessionExpired: { [app] in app.sessionExpired() }
-            )
-            self.model = model
-            await model.start()
+            // read が today を更新しても、日付の切り替え中の通信をキャンセルしない。
+            while !Task.isCancelled {
+                let midnight = FieldDay.adding(days: 1, to: FieldDay.calendar.startOfDay(for: Date()))
+                do { try await Task.sleep(for: .seconds(max(1, midnight.timeIntervalSinceNow))) }
+                catch { return }
+                await model.read()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, let model else { return }
-            Task { await model.refreshIfStale() }
+            guard phase == .active else { return }
+            Task { await model.read(force: false) }
+        }
+        .task(id: app.reportRequest?.businessDate) {
+            guard let ymd = app.reportRequest?.businessDate else { return }
+            app.reportRequest = nil
+            if let page = model.notificationRoute(date: ymd) { route = [page] }
         }
     }
-}
 
-private struct DashboardContent: View {
-    @Bindable var model: DashboardModel
-
-    var body: some View {
+    private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(model.readAt.map { Formatters.readAt($0) } ?? "読み込み中…")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-
-                if model.dashboards.count > 1, let selected = model.selected {
-                    DashboardTabs(
-                        dashboards: model.dashboards,
-                        selectedId: selected.id,
-                        onSelect: { id in Task { await model.select(id) } }
-                    )
-                }
-
-                switch model.load {
-                case .loading:
-                    ProgressView("読み込み中…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
-                case .failed:
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("ダッシュボードを読めませんでした。電波の良い所でもう一度開いてください。")
-                            .foregroundStyle(.red)
-                        Button("もう一度読む") { Task { await model.refresh() } }
-                            .buttonStyle(.bordered)
+                if let source = model.selected {
+                    if model.sources.count > 1 {
+                        DashboardTabs(sources: model.sources, selectedId: source.id) { model.selectedId = $0 }
                     }
-                case .ready:
-                    if let selected = model.selected {
-                        ExecutiveCardList(cards: selected.cards, values: model.values)
-                    } else {
-                        Text("あなたに共有されたダッシュボードはまだありません。管理者に、作って共有してもらってください。")
-                            .foregroundStyle(.secondary)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 12))
+                    TodayReportActions(today: model.today) { format in
+                        route.append(.file(source, source.today(), format))
+                    } history: {
+                        route.append(.days(source))
+                    }
+                    if let dashboard = source.dashboard {
+                        HStack {
+                            Text("表示中の営業日　\(model.displayDate)")
+                            Spacer()
+                            Text(model.current.map { Formatters.readAt($0.readAt, timeZone: FieldDay.timeZone) } ?? "読み込み中…")
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        ExecutiveCardList(cards: dashboard.cards, values: model.current?.values,
+                                          snapshot: model.current,
+                                          onReport: model.features.access.submitReports ? { entry = $0 } : nil)
+                        if model.features.access.reports && dashboard.hasTables {
+                            Button {
+                                route.append(.days(source.tableSource))
+                            } label: {
+                                Label("店舗別の表だけを見る", systemImage: "tablecells")
+                            }
+                            .frame(minHeight: 44)
+                        }
+                    } else if source == .whole {
+                        Button {
+                            route.append(.file(.whole, source.today()))
+                        } label: {
+                            Label("今日のPLを表で見る", systemImage: "tablecells")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                if model.features.dashboards == nil {
+                    ProblemView(message: "ダッシュボードを読めませんでした。") { await model.refresh() }
+                } else if model.selected == nil {
+                    ContentUnavailableView {
+                        Label("ダッシュボードがありません", systemImage: "rectangle.grid.2x2")
+                    } description: {
+                        Text(model.features.canManageDashboards ? "日報や売上のカードを並べて、見る人を選びます。" :
+                                "管理者にダッシュボードの共有を依頼してください。")
+                    } actions: {
+                        if model.features.canManageDashboards {
+                            Button("ダッシュボードを作る") { editor = .new }.buttonStyle(.borderedProminent)
+                        }
                     }
                 }
             }
@@ -89,35 +170,88 @@ private struct DashboardContent: View {
     }
 }
 
-/// ダッシュボードが 2 つ以上あるときのタブ。横にすべらせて選ぶ。
+struct TodayReportActions: View {
+    let today: String
+    let open: (ReportFormat) -> Void
+    let history: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) { heading }
+                    VStack(alignment: .leading, spacing: 2) { heading }
+                }
+                Spacer()
+                Button(action: history) {
+                    Label("履歴", systemImage: "calendar")
+                        .font(.subheadline).frame(minHeight: 44)
+                }
+                .accessibilityLabel("過去の報告")
+            }
+            HStack(spacing: 12) {
+                Button { open(.pdf) } label: {
+                    Label("PDF", systemImage: "doc.richtext")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("今日の報告をPDFで見る")
+                Button { open(.xlsx) } label: {
+                    Label("Excel", systemImage: "tablecells")
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("今日の報告をExcelで見る")
+            }
+            .font(.headline)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 16)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+    }
+
+    @ViewBuilder private var heading: some View {
+        Text("今日の報告").font(.headline)
+        Text(FieldDay.date(ymd: today).map(FieldDay.label) ?? today)
+            .font(.subheadline).foregroundStyle(.secondary)
+    }
+}
+
+/// 共有された配置と、許可されていれば店舗別の日次 PL を横に並べる。
 struct DashboardTabs: View {
-    let dashboards: [ExecutiveDashboard]
+    let sources: [ReportSource]
     let selectedId: String
     let onSelect: (String) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(dashboards) { dashboard in
-                    let isSelected = dashboard.id == selectedId
-                    Button {
-                        onSelect(dashboard.id)
-                    } label: {
-                        Text(dashboard.name)
-                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .background(
-                                isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
-                                in: .capsule
-                            )
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(sources) { source in
+                        let isSelected = source.id == selectedId
+                        Button {
+                            onSelect(source.id)
+                        } label: {
+                            Text(source.name)
+                                .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                .background(
+                                    isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
+                                    in: .capsule
+                                )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .id(source.id)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 4)
+            .onChange(of: selectedId, initial: true) { _, value in proxy.scrollTo(value, anchor: .center) }
         }
     }
 }

@@ -1,0 +1,192 @@
+import Foundation
+import Observation
+
+enum DashboardEditorTarget: Identifiable {
+    case new
+    case edit(String)
+
+    var id: String {
+        switch self {
+        case .new: "new"
+        case .edit(let id): id
+        }
+    }
+}
+
+/// 管理画面からのみ読む。閲覧用 API は他の閲覧者を伏せるため、更新の土台にしない。
+struct DashboardDraft: Codable, Equatable, Sendable {
+    var id: String?
+    var name = "営業日報"
+    var cards = ["work-report"]
+    var tables: [DashboardTable] = []
+    var viewerUserIds: [String] = []
+    var siteIds: [String] = []
+    var openOn = "today"
+    var reportDates = "daily"
+    var workReport: DashboardWorkReport? = .standard
+
+    var layout: [DashboardCard] {
+        DashboardCard.layout(cards, tables: tables, workReport: workReport ?? .standard)
+    }
+
+    var problem: String? {
+        func valid(_ text: String, max: Int) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.unicodeScalars.count <= max &&
+                text.rangeOfCharacter(from: .controlCharacters) == nil
+        }
+        func checkTable(_ title: String, _ columns: [DashboardColumn]) -> String? {
+            if !valid(title, max: 40) { return "表の名前を1〜40文字で入力してください。" }
+            if columns.isEmpty || columns.count > 30 { return "表の列を1〜30個選んでください。" }
+            if columns.contains(where: { !valid($0.label, max: 30) }) {
+                return "列の見出しを1〜30文字で入力してください。"
+            }
+            return nil
+        }
+        if !valid(name, max: 40) { return "ダッシュボードの名前を1〜40文字で入力してください。" }
+        if cards.isEmpty || cards.count > 12 { return "カードを1〜12枚選んでください。" }
+        if viewerUserIds.count > 50 { return "見る人は50人までです。" }
+        if siteIds.count > 200 { return "店舗は200店までです。" }
+        if tables.count > 6 { return "店舗別の表は6枚までです。" }
+        if cards.contains("work-report"), let report = workReport {
+            if let error = checkTable(report.title, report.columns) { return error }
+            if !report.columns.contains(where: { $0.key == "status" }) { return "日報には提出状況が必要です。" }
+        }
+        for table in tables {
+            if let error = checkTable(table.title, table.columns) { return error }
+            if table.period == "day" && table.columns.contains(where: \.monthly) {
+                return "「\(table.title)」から月単位の列を外すか、期間を「月初から」にしてください。"
+            }
+        }
+        return nil
+    }
+
+    mutating func remove(_ index: Int) {
+        let id = cards.remove(at: index)
+        tables.removeAll { $0.id == id }
+        if id == "work-report" { workReport = nil }
+    }
+
+    static func newTableId() -> String {
+        "table-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    mutating func addTable() {
+        let id = Self.newTableId()
+        tables.append(.init(id: id, title: "店舗別の売上",
+                            columns: [.init(key: "dayBudget", label: "当日予算"), .init(key: "daySales", label: "当日売上")],
+                            period: "day"))
+        cards.append(id)
+    }
+}
+
+extension DashboardColumn {
+    var monthly: Bool {
+        ["pace", "monthBudget", "budgetAchievement", "profitTarget", "profit", "profitAchievement",
+         "profitRate", "lastYearMonthSales", "lastYearMonthDiff"].contains(key)
+    }
+
+    static var storeChoices: [Self] {
+        var seen = Set<String>()
+        return DashboardTable.presets.dropFirst().flatMap(\.columns).filter { seen.insert($0.key).inserted }
+    }
+}
+
+@MainActor
+@Observable
+final class DashboardEditor {
+    struct Member: Decodable, Identifiable {
+        let id: String
+        let name: String?
+        let email: String?
+        var label: String { name?.nilIfEmpty ?? email?.nilIfEmpty ?? "名前未設定" }
+    }
+    struct Site: Decodable, Identifiable {
+        let id: String
+        let name: String
+    }
+    private struct List: Decodable { let dashboards: [DashboardDraft] }
+    private struct Members: Decodable { let users: [Member] }
+    private struct Sites: Decodable { let sites: [Site] }
+
+    let target: DashboardEditorTarget
+    let client: FeatureClient
+    let email: String?
+    var draft = DashboardDraft()
+    private(set) var original: DashboardDraft?
+    private(set) var members: [Member] = []
+    private(set) var sites: [Site]?
+    private(set) var loaded = false
+    private(set) var saving = false
+    private(set) var failure: String?
+
+    init(target: DashboardEditorTarget, client: FeatureClient, email: String?) {
+        self.target = target
+        self.client = client
+        self.email = email
+    }
+
+    private func saved(_ id: String) async throws -> DashboardDraft {
+        let list = try await client.get(List.self, FieldAPI.adminDashboardsPath)
+        guard let record = list.dashboards.first(where: { $0.id == id }) else { throw FieldAPIError.http(404) }
+        return record
+    }
+
+    func load() async {
+        failure = nil
+        do {
+            if case .edit(let id) = target {
+                draft = try await saved(id)
+                original = draft
+            }
+            let list = try await client.get(Members.self, "/v1/field/iam/users")
+            members = list.users.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+            if case .new = target, let email, !email.isEmpty,
+               let me = members.first(where: { $0.email?.lowercased() == email.lowercased() }) {
+                draft.viewerUserIds = [me.id]
+            }
+            sites = try? await client.get(Sites.self, WorkReportModel.path + "/sites").sites
+            loaded = true
+        } catch FieldAPIError.unauthorized {
+            client.onSessionExpired()
+        } catch {
+            failure = "設定を読み込めませんでした。管理者の権限と通信状態を確認してください。"
+        }
+    }
+
+    func save() async -> String? {
+        guard loaded, !saving, draft.problem == nil else { return nil }
+        saving = true
+        failure = nil
+        defer { saving = false }
+        do {
+            let method: String
+            let path: String
+            switch target {
+            case .new:
+                method = "POST"
+                path = FieldAPI.adminDashboardsPath
+            case .edit(let id):
+                guard try await saved(id) == original else {
+                    failure = "ほかの人が設定を更新しました。編集画面を開き直してください。"
+                    return nil
+                }
+                method = "PUT"
+                path = FieldAPI.adminDashboardsPath + "/" + id
+            }
+            var input = draft
+            input.name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            input.id = nil
+            input.workReport = input.cards.contains("work-report") ? input.workReport ?? .standard : nil
+            let data = try await client.send(method, path, body: input)
+            struct Saved: Decodable { let id: String }
+            return try FieldJSON.decode(Saved.self, from: data).id
+        } catch FieldAPIError.unauthorized {
+            client.onSessionExpired()
+        } catch FieldAPIError.forbidden {
+            failure = "ダッシュボードを管理する権限がありません。"
+        } catch {
+            failure = "保存できませんでした。設定と通信状態を確認してください。"
+        }
+        return nil
+    }
+}

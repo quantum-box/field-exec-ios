@@ -29,18 +29,25 @@ struct TenantListSource: Sendable, Equatable {
     var headers: TenantHeaders
 }
 
+/// 管理者は自分を閲覧者に含めなかった配置も直せる。数字や共有先はメニューに保持しない。
+struct DashboardSummary: Decodable, Identifiable, Sendable {
+    let id: String
+    let name: String
+}
+
 /// 管理者が作って、この人に共有したダッシュボード。
-struct ExecutiveDashboard: Sendable, Equatable, Identifiable {
+struct ExecutiveDashboard: Sendable, Hashable, Identifiable {
     var id: String
     var name: String
     /// 並べるカード。アプリで描けないカードは「Web 版で見てください」として入っている。
     var cards: [DashboardCard]
-    /// 表があるか。表のあるダッシュボードは、レポートとして PDF・Excel にできる。
+    /// 以前の「レポート」だけが許可されているときも、共有された表は読める。
     var hasTables = false
     /// レポートの一覧に並べる日。管理者が決める。
     var reportDates: ReportDates = .daily
     /// レポートの一覧を開いたときの日。管理者が決める。
     var openOn: ReportOpenOn = .yesterday
+    var siteIds: [String] = []
 }
 
 /// レポートの一覧に並べる日。毎日か、締めた月の月末だけか。
@@ -49,10 +56,19 @@ enum ReportDates: String, Sendable, Hashable {
     case monthEnd
 }
 
-/// レポートの一覧を開いたときの日。昨日のある月か、締めた前の月か。
+/// ダッシュボードが最初に表示する営業日。
 enum ReportOpenOn: String, Sendable, Hashable {
     case yesterday
     case lastMonthEnd
+    case today
+
+    func businessDate(now: Date) -> Date {
+        switch self {
+        case .today: FieldDay.calendar.startOfDay(for: now)
+        case .yesterday: ReportMonth.yesterday(now)
+        case .lastMonthEnd: ReportMonth.closed(now: now).monthEnd
+        }
+    }
 }
 
 enum FieldJSON {
@@ -76,6 +92,7 @@ struct FieldAPI: Sendable {
     let http: FieldHTTP
 
     static let tenantListPath = "/get_tenants"
+    static let adminDashboardsPath = "/v1/erp/executive-dashboards"
     static let myDashboardsPath = "/v1/field/me/executive-dashboards"
     static let myFeaturesPath = "/v1/field/me/mobile-app/features"
 
@@ -144,6 +161,12 @@ struct FieldAPI: Sendable {
         return AppFeature.known(try FieldJSON.decode(Raw.self, from: data).features)
     }
 
+    func listManagedDashboards(tenant: TenantHeaders) async throws -> [DashboardSummary] {
+        struct List: Decodable { let dashboards: [DashboardSummary] }
+        let data = try await http.send(FieldRequest(path: Self.adminDashboardsPath, tenant: tenant))
+        return try FieldJSON.decode(List.self, from: data).dashboards
+    }
+
     /// 自分に共有されたダッシュボード。
     func listMyDashboards(tenant: TenantHeaders) async throws -> [ExecutiveDashboard] {
         let data = try await http.send(FieldRequest(path: Self.myDashboardsPath, tenant: tenant))
@@ -156,7 +179,11 @@ struct FieldAPI: Sendable {
                 let id: String
                 let name: String
                 let cards: [String]
+                let siteIds: [String]?
+                let workReport: DashboardWorkReport?
                 struct Table: Decodable {
+                    let columns: [DashboardColumn]?
+                    let period: String?
                     let id: String
                     let title: String?
                 }
@@ -172,12 +199,17 @@ struct FieldAPI: Sendable {
                 name: $0.name,
                 cards: DashboardCard.layout(
                     $0.cards,
-                    tables: Dictionary(($0.tables ?? []).compactMap { table in table.title.map { (table.id, $0) } }) { a, _ in a }
+                    tables: ($0.tables ?? []).map { table in
+                        DashboardTable(id: table.id, title: table.title?.nilIfEmpty ?? "店舗別の表",
+                                       columns: table.columns ?? [], period: table.period ?? "mtd")
+                    },
+                    workReport: $0.workReport ?? .standard
                 ),
                 hasTables: !($0.tables ?? []).isEmpty,
                 // 知らない値や、まだ送らない API では、いままでどおり毎日・昨日から。
                 reportDates: $0.reportDates.flatMap(ReportDates.init(rawValue:)) ?? .daily,
-                openOn: $0.openOn.flatMap(ReportOpenOn.init(rawValue:)) ?? .yesterday
+                openOn: $0.openOn.flatMap(ReportOpenOn.init(rawValue:)) ?? .yesterday,
+                siteIds: $0.siteIds ?? []
             )
         }
     }

@@ -164,6 +164,8 @@ struct DashboardEditorView: View {
             }
         } label: {
             Label("カードを追加", systemImage: "plus.circle")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .disabled(model.draft.cards.count >= 12)
     }
@@ -267,6 +269,8 @@ private struct DashboardColumns: View {
                         }
                     } label: {
                         Label("列を追加", systemImage: "plus.circle")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                 }
             } header: {

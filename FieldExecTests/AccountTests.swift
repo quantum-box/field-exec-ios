@@ -16,6 +16,22 @@ struct AccountTests {
         #expect(tokens.email == "a@example.com")
     }
 
+    @Test func 起動時に前回のプレビューだけを片付ける() async throws {
+        let (app, _, _) = makeApp()
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { files.clear() }
+        let pdf = try files.save(Data("old".utf8), name: "日報.pdf")
+        let excel = try files.save(Data("old".utf8), name: "日報.xlsx")
+        await app.bootstrap(reportFiles: files)
+        #expect(!FileManager.default.fileExists(atPath: pdf.path))
+        #expect(!FileManager.default.fileExists(atPath: excel.path))
+
+        // すでに起動していれば、ルート画面が戻っても表示中のものは消さない。
+        let current = try files.save(Data("new".utf8), name: "日報.pdf")
+        await app.bootstrap(reportFiles: files)
+        #expect(try Data(contentsOf: current) == Data("new".utf8))
+    }
+
     @Test func 二人目でサインインしても一人目は残り切り替えられる() async throws {
         let (app, _, defaults) = makeApp()
         await app.bootstrap()

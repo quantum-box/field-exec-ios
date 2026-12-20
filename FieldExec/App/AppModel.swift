@@ -74,8 +74,10 @@ final class AppModel {
         tenant.headers(defaultPlatformId: isDemo ? DemoFieldHTTP.headers.platformId : config.platformId)
     }
 
-    func bootstrap() async {
+    func bootstrap(reportFiles: ReportFiles = .shared) async {
         guard phase == .starting else { return }
+        // プレビューのまま終了したときは、画面を閉じる処理が呼ばれない。
+        reportFiles.clear()
         if isDemo {
             phase = savedTenant.map(Phase.ready) ?? .choosingTenant
             return

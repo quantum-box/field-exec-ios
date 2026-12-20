@@ -44,6 +44,38 @@ struct SnapshotTests {
         }
     }
 
+    @Test func 幅の狭い画面では長い見出しとメモを店舗ごとに縦に並べる() throws {
+        let daily = DashboardSection(
+            title: "閉店日報", when: "2026-03-15",
+            columns: ["店舗", "ご来店人数", "引き継ぎ事項", "提出状況", "純売上（円）"],
+            rows: [
+                .init(cells: [.text("本店"), .amount(72), .text("夕方に来店が集中しました。"), .text("確認済み"), .amount(183500)],
+                      target: .init(siteId: "first", date: "2026-03-15", template: nil)),
+                .init(cells: [.text("駅前店"), .amount(nil), .text("未入力"), .text("未提出"), .amount(nil)],
+                      target: .init(siteId: "second", date: "2026-03-15", template: nil)),
+            ]
+        )
+        func draw(width: CGFloat, type: DynamicTypeSize) throws -> CGFloat {
+            let card = DashboardTableCard(section: daily, onReport: { _ in })
+                .padding(16)
+                .frame(width: width)
+                .environment(\.dynamicTypeSize, type)
+                .background(Color(.systemGroupedBackground))
+            let renderer = ImageRenderer(content: card)
+            renderer.scale = 2
+            let image = try #require(renderer.uiImage)
+            #expect(image.size.width == width)
+            let data = try #require(image.pngData())
+            let dir = ProcessInfo.processInfo.environment["SNAPSHOT_DIR"] ?? NSTemporaryDirectory()
+            try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("work-report-\(Int(width)).png"))
+            return image.size.height
+        }
+        let compact = try draw(width: 320, type: .accessibility1)
+        let phone = try draw(width: 393, type: .large)
+        let wide = try draw(width: 900, type: .large)
+        #expect(compact > phone && phone > wide)
+    }
+
     @Test func 見本の数字で店舗別の日次PLの表を描く() async throws {
         let http = DemoFieldHTTP()
         let data = try await http.send(FieldRequest(

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 同じ行と見出しを画面とファイルで使う。幅の広い表は横に、長い表は 10 行ずつ見る。
+/// ファイルと同じ列と行を 10 店ずつ表示する。幅が足りない日報は店舗ごとに上から読む。
 struct DashboardTableCard: View {
     let section: DashboardSection
     let onReport: ((WorkReportTarget) -> Void)?
@@ -11,47 +11,17 @@ struct DashboardTableCard: View {
         CardShell(title: section.title, when: section.when, combine: false) {
             ForEach(section.lines, id: \.self) { Quiet($0) }
             if !section.columns.isEmpty {
-                ScrollView(.horizontal) {
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 0) {
-                        GridRow {
-                            ForEach(section.columns.indices, id: \.self) { i in
-                                Text(section.columns[i])
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .gridColumnAlignment(i == 0 ? .leading : .trailing)
-                            }
-                        }
-                        .frame(minHeight: 34)
-                        ForEach(indices, id: \.self) { index in
-                            Divider().gridCellUnsizedAxes(.horizontal)
-                            let row = section.rows[index]
-                            GridRow {
-                                ForEach(row.cells.indices, id: \.self) { column in
-                                    let cell = row.cells[column]
-                                    if column == 0, let target = row.target, let onReport {
-                                        Button(cell.display) { onReport(target) }
-                                            .frame(minHeight: 44)
-                                            .accessibilityHint("この店舗の日報を開く")
-                                    } else {
-                                        Text(cell.display)
-                                            .frame(maxWidth: cell.display.count > 18 ? 260 : nil, alignment: .leading)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .foregroundStyle(cell.display == "未入力" ? Color.secondary : .primary)
-                                            .accessibilityLabel("\(section.columns[column]) \(cell.display)")
-                                    }
-                                }
-                            }
-                            .font(.subheadline.weight(row.emphasis ? .semibold : .regular))
-                            .monospacedDigit()
-                            .frame(minHeight: 40)
-                        }
+                if section.rows.first?.target != nil {
+                    ViewThatFits(in: .horizontal) {
+                        table
+                        reportsByStore
                     }
-                    .fixedSize()
-                    .padding(.bottom, 5)
+                } else {
+                    ScrollView(.horizontal) { table.padding(.bottom, 5) }
                 }
                 if section.rows.count > size {
                     HStack {
-                        Button("前へ") { page -= 1 }.disabled(page == 0)
+                        Button("前へ") { page -= 1 }.disabled(indices.lowerBound == 0)
                         Spacer()
                         Text("\(indices.lowerBound + 1)〜\(indices.upperBound) / \(section.rows.count) 件")
                             .foregroundStyle(.secondary)
@@ -64,6 +34,92 @@ struct DashboardTableCard: View {
             }
         }
         .onChange(of: section.when) { _, _ in page = 0 }
+        .onChange(of: section.rows.count) { _, _ in page = 0 }
+    }
+
+    private var table: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 0) {
+            GridRow {
+                ForEach(section.columns.indices, id: \.self) { i in
+                    Text(section.columns[i])
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .gridColumnAlignment(alignment(i))
+                }
+            }
+            .frame(minHeight: 34)
+            ForEach(indices, id: \.self) { index in
+                Divider().gridCellUnsizedAxes(.horizontal)
+                let row = section.rows[index]
+                GridRow {
+                    ForEach(row.cells.indices, id: \.self) { column in
+                        let cell = row.cells[column]
+                        if column == 0, row.target != nil {
+                            storeName(row)
+                        } else {
+                            value(cell)
+                                .frame(maxWidth: cell.display.count > 18 ? 260 : nil, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityLabel("\(section.columns[column]) \(cell.display)")
+                        }
+                    }
+                }
+                .font(.subheadline.weight(row.emphasis ? .semibold : .regular))
+                .monospacedDigit()
+                .frame(minHeight: 40)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var reportsByStore: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(indices, id: \.self) { index in
+                let row = section.rows[index]
+                Divider().padding(.top, 6)
+                storeName(row).font(.headline)
+                ForEach(row.cells.indices.dropFirst(), id: \.self) { column in
+                    let label = Text(section.columns[column]).foregroundStyle(.secondary)
+                    let text = value(row.cells[column])
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) {
+                            label.fixedSize()
+                            Spacer(minLength: 12)
+                            text.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            label
+                            text
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .font(.subheadline)
+        .monospacedDigit()
+    }
+
+    @ViewBuilder private func storeName(_ row: DashboardRow) -> some View {
+        if let name = row.cells.first?.display {
+            if let target = row.target, let onReport {
+                Button(name) { onReport(target) }
+                    .frame(minHeight: 44)
+                    .accessibilityHint("この店舗の日報を開く")
+            } else {
+                Text(name)
+            }
+        }
+    }
+
+    private func value(_ cell: DashboardCell) -> some View {
+        Text(cell.display).foregroundStyle(cell.display == "未入力" ? Color.secondary : .primary)
+    }
+
+    private func alignment(_ index: Int) -> HorizontalAlignment {
+        if let row = section.rows.first, case .text = row.cells[index] { return .leading }
+        return index == 0 ? .leading : .trailing
     }
 
     private var indices: Range<Int> {

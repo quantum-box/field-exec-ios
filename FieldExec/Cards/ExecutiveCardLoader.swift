@@ -5,7 +5,9 @@ import Foundation
 struct ExecutiveCardLoader: Sendable {
     let http: FieldHTTP
     let tenant: TenantHeaders
-    var calendar: Calendar = .current
+    var calendar: Calendar = FieldDay.calendar
+    var businessDate: Date?
+    var siteIds: [String] = []
 
     enum Source: CaseIterable, Sendable {
         case salesDashboard, orders, arAp, cash, reservations, profit, dailyFlash, storePl
@@ -58,7 +60,7 @@ struct ExecutiveCardLoader: Sendable {
 
     // MARK: - それぞれの読み方
 
-    private func get<T: Decodable>(_ type: T.Type, _ path: String, _ query: [(String, String)]) async throws -> T {
+    func get<T: Decodable>(_ type: T.Type, _ path: String, _ query: [(String, String)]) async throws -> T {
         let data = try await http.send(FieldRequest(
             path: path,
             query: query.map { URLQueryItem(name: $0.0, value: $0.1) },
@@ -178,7 +180,8 @@ struct ExecutiveCardLoader: Sendable {
         do {
             let response = try await get(
                 DailyFlashResponse.self, "/v1/erp/master-control/organization/reports/daily-flash",
-                [("businessDate", ymd(yesterday(now)))]
+                [("businessDate", ymd(businessDate ?? yesterday(now)))]
+                    + (siteIds.isEmpty ? [] : [("siteIds", siteIds.joined(separator: ","))])
             )
             let rows = response.rows
                 .filter { $0.kind == "site" }
@@ -196,14 +199,27 @@ struct ExecutiveCardLoader: Sendable {
         }
     }
 
-    /// 結論・予算の達成率・FL比率などは、同じ日次PL（昨日まで）から作るので 1 回だけ読む。
+    /// 集計行を含むため、範囲外の行が混ざる応答は部分的にも使わない。
+    func readStorePl(_ date: String, dashboardId: String?, dayOnly: Bool = false) async throws -> StoreDailyPl {
+        var query = [("businessDate", date)]
+        if let dashboardId { query.append(("dashboardId", dashboardId)) }
+        if !siteIds.isEmpty { query.append(("siteIds", siteIds.joined(separator: ","))) }
+        if dayOnly { query.append(("period", "day")) }
+        let report = try await get(StoreDailyPl.self, ReportsModel.path, query)
+        guard report.businessDate == date else { throw FieldAPIError.invalidResponse }
+        let allowed = Set(siteIds)
+        if !allowed.isEmpty, !report.sites.allSatisfy({ $0.siteId.map(allowed.contains) == true }) {
+            throw FieldAPIError.invalidResponse
+        }
+        return report
+    }
+
+    /// 結論・予算の達成率・FL比率などは、同じ日次PL（指定日まで）から作るので 1 回だけ読む。
     /// 1日の売上は、先週の同じ曜日とも比べる（読めなくても、その日の売上は出す）。
     private func storePl(_ ids: [ExecutiveCardID], now: Date, dashboardId: String?) async -> ExecutiveCardValues {
-        let businessDate = yesterday(now)
+        let businessDate = self.businessDate ?? yesterday(now)
         func read(_ date: Date) async throws -> StoreDailyPl {
-            var query = [("businessDate", ymd(date))]
-            if let dashboardId { query.append(("dashboardId", dashboardId)) }
-            return try await get(StoreDailyPl.self, ReportsModel.path, query)
+            try await readStorePl(ymd(date), dashboardId: dashboardId)
         }
         async let weekAgoRead: StoreDailyPl? = ids.contains(.daySales)
             ? try? await read(calendar.date(byAdding: .day, value: -7, to: businessDate) ?? businessDate)

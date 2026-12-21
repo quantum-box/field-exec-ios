@@ -15,6 +15,11 @@ final class FeaturesModel {
     /// 共有されたダッシュボード。読めなかったときは nil（ダッシュボードの画面が読み直す）。
     private(set) var dashboards: [ExecutiveDashboard]?
 
+    private(set) var access = DashboardAccess()
+    private(set) var managedDashboards: [DashboardSummary]?
+    var canManageDashboards: Bool { access.cards && managedDashboards != nil }
+    private var revision = 0
+
     private let api: FieldAPI
     private let tenant: TenantHeaders
     private let onSessionExpired: @MainActor () -> Void
@@ -27,13 +32,32 @@ final class FeaturesModel {
     }
 
     func refresh() async {
+        revision += 1
+        let requested = revision
         do {
             let features = try await api.listMyFeatures(tenant: tenant)
-            if features.contains(.executiveDashboard) {
-                dashboards = try? await api.listMyDashboards(tenant: tenant)
+            let access = DashboardAccess(cards: features.contains(.executiveDashboard),
+                                         reports: features.contains(.reports),
+                                         submitReports: features.contains(.workReports))
+            var shared: [ExecutiveDashboard]?
+            if access.cards || access.reports {
+                do { shared = try await api.listMyDashboards(tenant: tenant) }
+                catch FieldAPIError.unauthorized { throw FieldAPIError.unauthorized }
+                catch { shared = nil }
             }
+            guard requested == revision else { return }
+            self.access = access
+            dashboards = shared
             readAt = Date()
-            load = .ready(Self.visible(features, dashboards: dashboards))
+            load = .ready(Self.visible(features, dashboards: canManageDashboards ? nil : shared))
+            // 管理画面を読める人は、1 枚も作っていないときから作成を始められる。
+            let managed: [DashboardSummary]?
+            do { managed = access.cards ? try await api.listManagedDashboards(tenant: tenant) : nil }
+            catch FieldAPIError.unauthorized { throw FieldAPIError.unauthorized }
+            catch { managed = nil }
+            guard requested == revision else { return }
+            managedDashboards = managed
+            load = .ready(Self.visible(features, dashboards: canManageDashboards ? nil : shared))
         } catch FieldAPIError.unauthorized {
             onSessionExpired()
         } catch {
@@ -50,13 +74,24 @@ final class FeaturesModel {
 
     /// ダッシュボードは共有された人にだけ中身がある。ほかに画面があるなら、空のタブは出さない。
     static func visible(_ features: [AppFeature], dashboards: [ExecutiveDashboard]?) -> [AppFeature] {
-        guard dashboards?.isEmpty == true, features.count > 1 else { return features }
-        return features.filter { $0 != .executiveDashboard }
+        // 機能ごとの許可は維持し、最初に出てきた場所にタブを 1 つだけ置く。
+        var merged: [AppFeature] = []
+        for feature in features {
+            if feature == .reports || feature == .executiveDashboard {
+                if !merged.contains(.executiveDashboard) { merged.append(.executiveDashboard) }
+            } else {
+                merged.append(feature)
+            }
+        }
+        if dashboards?.isEmpty == true && !features.contains(.reports) && merged.count > 1 {
+            merged.removeAll { $0 == .executiveDashboard }
+        }
+        return merged
     }
 
     /// タブの名前。ダッシュボードが 1 つだけなら、管理者が付けた名前を出す。
     func title(of feature: AppFeature) -> String {
-        if feature == .executiveDashboard, let dashboards, dashboards.count == 1 {
+        if feature == .executiveDashboard, !access.reports, let dashboards, dashboards.count == 1 {
             return dashboards[0].name
         }
         return feature.title

@@ -16,6 +16,22 @@ struct AccountTests {
         #expect(tokens.email == "a@example.com")
     }
 
+    @Test func 起動時に前回のプレビューだけを片付ける() async throws {
+        let (app, _, _) = makeApp()
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { files.clear() }
+        let pdf = try files.save(Data("old".utf8), name: "日報.pdf")
+        let excel = try files.save(Data("old".utf8), name: "日報.xlsx")
+        await app.bootstrap(reportFiles: files)
+        #expect(!FileManager.default.fileExists(atPath: pdf.path))
+        #expect(!FileManager.default.fileExists(atPath: excel.path))
+
+        // すでに起動していれば、ルート画面が戻っても表示中のものは消さない。
+        let current = try files.save(Data("new".utf8), name: "日報.pdf")
+        await app.bootstrap(reportFiles: files)
+        #expect(try Data(contentsOf: current) == Data("new".utf8))
+    }
+
     @Test func 二人目でサインインしても一人目は残り切り替えられる() async throws {
         let (app, _, defaults) = makeApp()
         await app.bootstrap()
@@ -34,6 +50,32 @@ struct AccountTests {
         app.switchAccount(to: "u-a")
         #expect(app.email == "a@example.com")
         #expect(app.phase == .ready(Self.tenant("t-a")))
+    }
+
+    @Test func 選んだダッシュボードは人と会社ごとに覚えてサインアウトで消す() async throws {
+        let (app, vault, defaults) = makeApp()
+        let first = Self.tenant("t-a")
+        let other = Self.tenant("t-b")
+        await app.bootstrap()
+        try await app.didSignIn(Self.tokens(sub: "u-a", email: "a@example.com"))
+        app.choose(first)
+        app.rememberDashboard("daily", for: first)
+        app.choose(other)
+        app.rememberDashboard("monthly", for: other)
+        let again = AppModel(config: config, defaults: defaults, vault: vault)
+        await again.bootstrap()
+        #expect(again.lastDashboard(for: first) == "daily")
+        #expect(again.lastDashboard(for: other) == "monthly")
+        try await again.didSignIn(Self.tokens(sub: "u-b", email: "b@example.com"))
+        again.choose(first)
+        #expect(again.lastDashboard(for: first) == nil)
+        again.rememberDashboard("sales", for: first)
+        again.switchAccount(to: "u-a")
+        #expect(again.lastDashboard(for: first) == "daily")
+        await again.signOut()
+        #expect(again.lastDashboard(for: first) == "sales")
+        try await again.didSignIn(Self.tokens(sub: "u-a", email: "a@example.com"))
+        #expect(again.lastDashboard(for: first) == nil)
     }
 
     @Test func 同じ人で入り直しても二重にならない() async throws {

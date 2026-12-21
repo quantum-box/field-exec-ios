@@ -74,8 +74,10 @@ final class AppModel {
         tenant.headers(defaultPlatformId: isDemo ? DemoFieldHTTP.headers.platformId : config.platformId)
     }
 
-    func bootstrap() async {
+    func bootstrap(reportFiles: ReportFiles = .shared) async {
         guard phase == .starting else { return }
+        // プレビューのまま終了したときは、画面を閉じる処理が呼ばれない。
+        reportFiles.clear()
         if isDemo {
             phase = savedTenant.map(Phase.ready) ?? .choosingTenant
             return
@@ -192,6 +194,7 @@ final class AppModel {
     /// いまのアカウントだけサインアウトする。ほかにアカウントが残っていれば、そちらに切り替える。
     func signOut() async {
         ReportFiles.shared.clear()
+        if let dashboardKey { defaults.removeObject(forKey: dashboardKey) }
         if isDemo {
             if let email { ReportDraftStore.clear(user: email, in: defaults) }
             savedTenant = nil
@@ -261,6 +264,26 @@ final class AppModel {
     private var tenantKey: String? {
         if isDemo { return "FieldExec.demoTenant" }
         return accountId.map { "\(Self.legacyTenantKey).\($0)" }
+    }
+
+    /// 前回開いた配置の ID だけを残す。共有が外れていれば DashboardModel が別の配置を選ぶ。
+    private var dashboardKey: String? { tenantKey.map { $0 + ".dashboards" } }
+
+    private func dashboardScope(_ tenant: Tenant) -> String {
+        let scope = headers(for: tenant)
+        return "\(scope.platformId):\(scope.operatorId)"
+    }
+
+    func lastDashboard(for tenant: Tenant) -> String? {
+        guard let dashboardKey else { return nil }
+        return defaults.dictionary(forKey: dashboardKey)?[dashboardScope(tenant)] as? String
+    }
+
+    func rememberDashboard(_ id: String, for tenant: Tenant) {
+        guard let dashboardKey, phase == .ready(tenant) else { return }
+        var ids = defaults.dictionary(forKey: dashboardKey) as? [String: String] ?? [:]
+        ids[dashboardScope(tenant)] = id
+        defaults.set(ids, forKey: dashboardKey)
     }
 
     private var savedTenant: Tenant? {

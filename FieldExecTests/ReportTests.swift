@@ -10,6 +10,11 @@ private func client(_ http: FieldHTTP, expired: @escaping @MainActor () -> Void 
     FeatureClient(http: http, tenant: tenant, onSessionExpired: expired)
 }
 
+@MainActor
+func reportSample(_ format: ReportFormat) throws -> Data {
+    try DemoReport.answer([.init(name: "businessDate", value: "2026-03-03"), .init(name: "format", value: format.rawValue)])
+}
+
 private func now(_ ymd: String) -> Date { FieldDay.date(ymd: ymd)!.addingTimeInterval(9 * 3600) }
 
 /// 返事が届く前に、画面を離れたことにする API。
@@ -70,14 +75,12 @@ struct ReportTests {
           {"id":"d3","name":"店長用","cards":["table-1"],"tables":[{"id":"table-1","title":"FL","columns":[]}]}
         ]}
         """#
-        let model = ReportSourcesModel(client: client(http))
-        await model.refresh()
-        #expect(model.sources?.map(\.name) == ["毎朝の数字", "店長用", "店舗別の日次PL"])
+        let dashboards = try await FieldAPI(http: http).listMyDashboards(tenant: tenant)
+        let access = DashboardAccess(reports: true)
+        #expect(ReportSource.list(dashboards, access: access).map(\.name) == ["毎朝の数字", "店長用", "店舗別の日次PL"])
 
-        // ダッシュボードが読めなくても、全部の数字は見られる。
-        let broken = ReportSourcesModel(client: client(StubHTTP()))
-        await broken.refresh()
-        #expect(broken.sources == [.whole])
+        // ダッシュボードが読めなくても、許可された全店舗の数字は見られる。
+        #expect(ReportSource.list([], access: access) == [.whole])
     }
 
     @Test func 管理者が決めた日の並べ方と開く月を読む() async throws {
@@ -92,9 +95,8 @@ struct ReportTests {
            "reportDates":"weekly"}
         ]}
         """#
-        let model = ReportSourcesModel(client: client(http))
-        await model.refresh()
-        let sources = try #require(model.sources)
+        let dashboards = try await FieldAPI(http: http).listMyDashboards(tenant: tenant)
+        let sources = ReportSource.list(dashboards, access: DashboardAccess(reports: true))
         #expect(sources[0].dates == .monthEnd)
         #expect(sources[1].openOn == .lastMonthEnd)
         #expect(sources[2].dates == .daily)
@@ -135,7 +137,7 @@ struct ReportTests {
         #expect(model.title == "店長/用")
         #expect(query(http.requests[0]) == ["businessDate": "2026-03-03", "dashboardId": "exd_1"])
 
-        http.bodies[ReportsModel.path] = "file"
+        http.setFile(try reportSample(.pdf), path: ReportsModel.path)
         let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
         let file = ReportFileModel(
             client: client(http), day: ReportDay(ymd: "2026-03-03", sales: nil), source: source, files: files
@@ -161,23 +163,25 @@ struct ReportTests {
 
     @Test func 選んだ日のファイルを読み消すと残らない() async throws {
         let http = StubHTTP()
-        http.bodies[ReportsModel.path] = "file"
+        http.setFile(try reportSample(.pdf), path: ReportsModel.path)
         let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
         let model = ReportFileModel(client: client(http), day: ReportDay(ymd: "2026-03-03", sales: nil), files: files)
         await model.readPDF()
+        let workbook = try reportSample(.xlsx)
+        http.setFile(workbook, path: ReportsModel.path)
         await model.openExcel()
         #expect(http.requests.map { query($0)["format"] } == ["pdf", "xlsx"])
         #expect(http.requests.allSatisfy { $0.accept == "*/*" && query($0)["businessDate"] == "2026-03-03" })
         let excel = try #require(model.excel)
         #expect(excel.lastPathComponent == "店舗別の日次PL_2026-03-03.xlsx")
-        #expect(try Data(contentsOf: excel) == Data("file".utf8))
+        #expect(try Data(contentsOf: excel) == workbook)
         files.clear()
         #expect(!FileManager.default.fileExists(atPath: files.root.path))
     }
 
-    @Test func Excelだけ読めなくてもPDFは残る() async {
+    @Test func Excelだけ読めなくてもPDFは残る() async throws {
         let http = StubHTTP()
-        http.bodies[ReportsModel.path] = "file"
+        http.setFile(try reportSample(.pdf), path: ReportsModel.path)
         let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
         var expired = false
         let model = ReportFileModel(

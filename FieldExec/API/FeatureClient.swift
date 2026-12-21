@@ -26,9 +26,9 @@ struct FeatureClient {
         ))
     }
 
-    func send(_ method: String, _ path: String, body: some Encodable) async throws -> Data {
+    func send(_ method: String, _ path: String, body: some Encodable, accept: String = "application/json") async throws -> Data {
         try await http.send(FieldRequest(
-            method: method, path: path, tenant: tenant, body: JSONEncoder().encode(body)
+            method: method, path: path, tenant: tenant, body: JSONEncoder().encode(body), accept: accept
         ))
     }
 }

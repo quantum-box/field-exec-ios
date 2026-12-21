@@ -7,6 +7,11 @@ final class StubHTTP: FieldHTTP, @unchecked Sendable {
     private var _bodies: [String: String] = [:]
     private var _failures: [String: FieldAPIError] = [:]
     private var _requests: [FieldRequest] = []
+    private var binaries: [String: Data] = [:]
+
+    func setFile(_ data: Data, path: String) {
+        lock.withLock { binaries[path] = data }
+    }
 
     var bodies: [String: String] {
         get { lock.withLock { _bodies } }
@@ -22,6 +27,7 @@ final class StubHTTP: FieldHTTP, @unchecked Sendable {
         try lock.withLock {
             _requests.append(request)
             if let failure = _failures[request.path] { throw failure }
+            if let file = binaries[request.path] { return file }
             guard let body = _bodies[request.path] else { throw FieldAPIError.http(404) }
             return Data(body.utf8)
         }

@@ -5,10 +5,42 @@ enum DemoReport {
     private static let title = "店舗別日次PL（見本）"
     private static let stores = [("駅前店", 182_000), ("本店", 236_000), ("商店街店", 94_000)]
 
-    static func answer(_ query: [URLQueryItem]) throws -> Data {
+    static let mainStoreSales = 183_500
+
+    static func flash(_ query: [URLQueryItem]) throws -> Data {
+        let siteIds = query.first { $0.name == "siteIds" }?.value?.split(separator: ",").map(String.init) ?? []
+        let indices = selected(siteIds)
+        let sales = [4_210_000, 5_380_000, 2_140_000]
+        var rows: [[String: Any]] = indices.map {
+            ["kind": "site", "label": stores[$0].0, "mtdNetSales": sales[$0]]
+        }
+        rows.append(["kind": "total", "label": "合計", "mtdNetSales": indices.reduce(0) { $0 + sales[$1] }])
+        return try JSONSerialization.data(withJSONObject: ["report": [:], "rows": rows] as [String: Any])
+    }
+
+    private static func selected(_ ids: [String]) -> [Int] {
+        stores.indices.filter { ids.isEmpty || ids.contains("s\($0 + 1)") }
+    }
+
+    static func answer(_ query: [URLQueryItem], dashboard: DashboardDraft? = nil) throws -> Data {
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
         guard let ymd = value("businessDate"), let date = FieldDay.date(ymd: ymd) else {
             throw FieldAPIError.http(400)
+        }
+        let asked = value("siteIds")?.split(separator: ",").map(String.init) ?? []
+        let permitted = dashboard?.siteIds ?? []
+        guard permitted.isEmpty || Set(asked).isSubset(of: permitted) else { throw FieldAPIError.forbidden }
+        let indices = selected(asked.isEmpty ? permitted : asked)
+        if let dashboard, let format = value("format") {
+            let data = try json(date, indices: indices)
+            let report = try FieldJSON.decode(StoreDailyPl.self, from: data)
+            let sections = dashboard.layout.compactMap { card -> DashboardSection? in
+                if case .table(let table) = card { return table.section(report: report, when: ymd) }
+                return nil
+            }
+            let document = DashboardDocument(format: format, title: dashboard.name, subtitle: ymd,
+                                             businessDate: ymd, sections: sections)
+            return try DemoDashboardFile.answer(JSONEncoder().encode(document))
         }
         switch value("format") {
         case ReportFormat.pdf.rawValue: return pdf(date)
@@ -17,35 +49,46 @@ enum DemoReport {
                 throw FieldAPIError.http(404)
             }
             return try Data(contentsOf: url)
-        default: return try json(date)
+        default: return try json(date, indices: indices)
         }
     }
 
     private static func sales(_ date: Date) -> [Int] {
         let day = FieldDay.calendar.component(.day, from: date)
-        return stores.enumerated().map { index, store in store.1 + (day * 7 + index * 5) % 11 * 6_400 }
+        return stores.enumerated().map { index, store in
+            index == 1 ? mainStoreSales : store.1 + (day * 7 + index * 5) % 11 * 6_400
+        }
     }
 
-    private static func json(_ date: Date) throws -> Data {
+    private static func json(_ date: Date, indices: [Int]) throws -> Data {
+        guard !indices.isEmpty else {
+            return try JSONSerialization.data(withJSONObject: [
+                "title": title, "businessDate": FieldDay.ymd(date), "sites": [], "daily": [],
+            ] as [String: Any])
+        }
         let last = FieldDay.calendar.component(.day, from: date)
         let daily: [[String: Any]] = (1...last).map { day in
             let current = FieldDay.adding(days: day - last, to: date)
+            let values = sales(current)
             // 12 日は、売上を入れ忘れた日の見本。
             return [
                 "date": FieldDay.ymd(current),
-                "sales": day == 12 ? NSNull() : sales(current).reduce(0, +) as Any,
-                "missingSites": day == 12 ? stores.count : 0,
+                "sales": day == 12 ? NSNull() : indices.reduce(0) { $0 + values[$1] } as Any,
+                "missingSites": day == 12 ? indices.count : 0,
             ]
         }
         let sold = sales(date)
-        let sites: [[String: Any]] = stores.enumerated().map { index, store in
-            figures(name: store.0, code: "S\(index + 1)", daySales: sold[index], day: last, scale: 1)
+        let sites: [[String: Any]] = indices.map { index in
+            var site = figures(name: stores[index].0, code: "S\(index + 1)", daySales: sold[index], day: last, scale: 1)
+            site["siteId"] = "s\(index + 1)"
+            return site
         }
-        var total = figures(name: "合計", code: "", daySales: sold.reduce(0, +), day: last, scale: stores.count)
+        let dayTotal = indices.reduce(0) { $0 + sold[$1] }
+        var total = figures(name: "合計", code: "", daySales: dayTotal, day: last, scale: indices.count)
         total.removeValue(forKey: "siteName")
         return try JSONSerialization.data(withJSONObject: [
             "title": title, "businessDate": FieldDay.ymd(date),
-            "sites": sites, "total": total, "daily": daily,
+            "sites": sites, "total": total, "daily": daily, "wholeCompany": indices.count == stores.count,
             "notes": ["見本の数字です。会社名・店名・数字はすべて架空のものです。"],
         ] as [String: Any])
     }

@@ -55,6 +55,7 @@ struct StoreDailyPl: Decodable, Equatable, Sendable {
         /// この日が営業日か。
         var openDay: Bool?
         var notes: [String]?
+        var sources: [String: String]?
 
         var id: String { siteId ?? siteName }
     }
@@ -76,6 +77,13 @@ struct StoreDailyPl: Decodable, Equatable, Sendable {
         var missingBudgetSites: Int?
     }
 
+    struct CompanyLine: Decodable, Equatable, Sendable {
+        var label: String
+        var amount: Int?
+    }
+
+    var average: FL?
+    var lines: [CompanyLine]?
     var title: String
     var businessDate: String
     var sites: [Site]

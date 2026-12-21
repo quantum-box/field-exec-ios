@@ -1,10 +1,24 @@
 import Foundation
 import Observation
+import PDFKit
 
 /// レポートの形。API の `format` と、開くときのファイルの種類になる。
 enum ReportFormat: String, Sendable {
     case pdf
     case xlsx
+
+    /// 認証ページなどの 200 応答や不完全なファイルで空のプレビューを開かない。
+    func canPreview(_ data: Data) -> Bool {
+        switch self {
+        case .pdf:
+            return data.starts(with: "%PDF-".utf8) && (PDFDocument(data: data)?.pageCount ?? 0) > 0
+        case .xlsx:
+            // ZIP のファイル名は圧縮されない。ワークブック本体と末尾のディレクトリを確認する。
+            return data.starts(with: [80, 75, 3, 4]) &&
+                data.range(of: Data("xl/workbook.xml".utf8)) != nil &&
+                data.range(of: Data([80, 75, 5, 6]), options: .backwards) != nil
+        }
+    }
 }
 
 /// 1 日分のレポート。一覧の 1 行。
@@ -75,65 +89,76 @@ struct ReportMonth: Equatable, Sendable {
     }
 }
 
-/// レポートのもと。管理者が作ったダッシュボードの表か、店舗別の日次PLの全部の数字。
+/// 全店 PL の許可とカードの許可を分けたまま、同じダッシュボードから開く。
+struct DashboardAccess: Hashable, Sendable {
+    var cards = false
+    var reports = false
+    var submitReports = false
+}
+
 struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
-    /// ダッシュボードの id。nil なら店舗別の日次PLの全部。
     let dashboardId: String?
     let name: String
     var dates: ReportDates = .daily
     var openOn: ReportOpenOn = .yesterday
+    /// 共有された配置。旧レポートだけが許可されていれば、従来どおりサーバーが表だけを書き出す。
+    var layout: ExecutiveDashboard?
+    var tablesOnly = false
+    var dashboard: ExecutiveDashboard? { tablesOnly ? nil : layout }
+
+    var tableSource: Self {
+        var source = self
+        source.tablesOnly = true
+        return source
+    }
+
+    func isAvailable(in sources: [ReportSource]) -> Bool {
+        if sources.contains(self) { return true }
+        // 表だけの経路も元の店舗・列・共有設定と比較する。全店の PL があるときだけ許可される。
+        return tablesOnly && sources.contains(.whole) &&
+            sources.contains { $0.layout?.hasTables == true && $0.tableSource == self }
+    }
 
     var id: String { dashboardId ?? "store-daily-pl" }
-
     static let whole = ReportSource(dashboardId: nil, name: "店舗別の日次PL")
-
-    /// API に足す条件。ダッシュボードなら、その店舗と表で作ってもらう。
-    var query: [(String, String)] { dashboardId.map { [("dashboardId", $0)] } ?? [] }
-
-    /// 表のあるダッシュボードを先に、最後に全部の数字を並べる。
-    static func list(_ dashboards: [ExecutiveDashboard]) -> [ReportSource] {
-        dashboards.filter(\.hasTables).map {
-            ReportSource(dashboardId: $0.id, name: $0.name, dates: $0.reportDates, openOn: $0.openOn)
-        } + [.whole]
-    }
-}
-
-/// 一覧に出すレポートのもとを読む。表のあるダッシュボードが無ければ、全部の数字だけ。
-@MainActor
-@Observable
-final class ReportSourcesModel {
-    private(set) var sources: [ReportSource]?
-    let client: FeatureClient
-
-    init(client: FeatureClient) {
-        self.client = client
+    var query: [(String, String)] {
+        guard let dashboardId else { return [] }
+        var query = [("dashboardId", dashboardId)]
+        if let sites = layout?.siteIds, !sites.isEmpty { query.append(("siteIds", sites.joined(separator: ","))) }
+        return query
     }
 
-    func refresh() async {
-        do {
-            let data = try await client.file(FieldAPI.myDashboardsPath, [])
-            sources = ReportSource.list(try FieldAPI.decodeDashboards(data))
-        } catch FieldAPIError.unauthorized {
-            client.onSessionExpired()
-        } catch {
-            // ダッシュボードが読めなくても、全部の数字は見られる。
-            if sources == nil { sources = [.whole] }
+    static func list(_ dashboards: [ExecutiveDashboard], access: DashboardAccess) -> [ReportSource] {
+        let shared: [ReportSource] = dashboards.compactMap { dashboard in
+            guard access.cards || (access.reports && dashboard.hasTables) else { return nil }
+            return ReportSource(dashboardId: dashboard.id, name: dashboard.name, dates: dashboard.reportDates,
+                                openOn: dashboard.openOn, layout: dashboard, tablesOnly: !access.cards)
         }
+        return shared + (access.reports ? [.whole] : [])
+    }
+
+    func today(now: Date = Date()) -> ReportDay {
+        ReportDay(ymd: FieldDay.ymd(now), sales: nil)
     }
 }
 
-enum ReportProblem: Equatable, Sendable {
+enum ReportProblem: Error, Equatable, Sendable {
+    case unavailableFile
+    case changed
     case forbidden
     case noStores
     case failed
 
     init(_ error: Error) {
-        self = error as? FieldAPIError == .forbidden ? .forbidden : .failed
+        if let problem = error as? Self { self = problem }
+        else { self = error as? FieldAPIError == .forbidden ? .forbidden : .failed }
     }
 
     var message: String {
         switch self {
-        case .forbidden: "レポートを見る権限がありません。管理者に、経理の数字を見る権限を付けてもらってください。"
+        case .unavailableFile: "ファイルを開けませんでした。もう一度読み込んでください。"
+        case .changed: "共有設定が変わりました。ダッシュボードに戻り、下に引いて読み直してください。"
+        case .forbidden: "この報告を見る権限がありません。管理者に閲覧範囲を確認してください。"
         case .noStores: "お店がまだ登録されていません。登録すると、ここに店舗別の日次PLが並びます。"
         case .failed: "読み込めませんでした。電波の良い所でもう一度お試しください。"
         }
@@ -207,6 +232,12 @@ final class ReportsModel {
         let now = now()
         do {
             let monthly = source.dates == .monthEnd
+            if source.dashboard != nil {
+                // 日報だけの履歴には日次 PL の権限を求めない。数字は日付を選んだときに読む。
+                let dates = monthly ? wanted.monthEnds() : wanted.days(now: now)
+                load = .ready(dates.map { ReportDay(ymd: $0, sales: nil, monthly: monthly) })
+                return
+            }
             let asked = monthly ? wanted.monthEnd : wanted.lastDay(now: now)
             let report = try await client.get(Report.self, Self.path, [
                 ("businessDate", FieldDay.ymd(asked)),
@@ -255,12 +286,15 @@ final class ReportFileModel {
     private let files: ReportFiles
     private let day: ReportDay
     private let source: ReportSource
+    private let onDashboardRead: (DashboardSnapshot) -> Void
 
-    init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared) {
+    init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared,
+         onDashboardRead: @escaping (DashboardSnapshot) -> Void = { _ in }) {
         self.client = client
         self.day = day
         self.source = source
         self.files = files
+        self.onDashboardRead = onDashboardRead
     }
 
     func readPDF() async {
@@ -278,6 +312,7 @@ final class ReportFileModel {
 
     func openExcel() async {
         guard !readingExcel else { return }
+        excelFailure = nil
         readingExcel = true
         defer { readingExcel = false }
         do {
@@ -293,11 +328,33 @@ final class ReportFileModel {
 
     private func read(_ format: ReportFormat) async throws -> URL {
         let visit = files.visit
-        let data = try await client.file(ReportsModel.path, [
-            ("businessDate", day.ymd), ("format", format.rawValue),
-        ] + source.query)
+        let data: Data
+        if let dashboard = source.dashboard {
+            guard let date = FieldDay.date(ymd: day.ymd), FieldDay.ymd(date) == day.ymd else {
+                throw FieldAPIError.invalidResponse
+            }
+            // 前に開いたままの配置で、共有解除や店舗の変更を見落とさない。
+            let shared = try await FieldAPI(http: client.http).listMyDashboards(tenant: client.tenant)
+            guard shared.contains(dashboard) else { throw ReportProblem.changed }
+            try Task.checkCancellation()
+            guard visit == files.visit else { throw CancellationError() }
+            // 「昨日まで」を表示中でも、タップした報告の日付・店舗で読み直す。
+            let snapshot = await DashboardSnapshot.read(dashboard, day: date, http: client.http, tenant: client.tenant)
+            try Task.checkCancellation()
+            guard visit == files.visit else { throw CancellationError() }
+            onDashboardRead(snapshot)
+            try snapshot.checkForExport()
+            data = try await client.send("POST", DashboardDocument.path,
+                                         body: snapshot.document(format: format), accept: "*/*")
+        } else {
+            data = try await client.file(ReportsModel.path, [
+                ("businessDate", day.ymd), ("format", format.rawValue),
+            ] + source.query)
+        }
+        try Task.checkCancellation()
         // 待っている間に片付けていたら、届いたファイルを端末に置かない。
         guard visit == files.visit else { throw CancellationError() }
+        guard format.canPreview(data) else { throw ReportProblem.unavailableFile }
         return try files.save(data, name: "\(Self.fileName(source.name))_\(day.ymd).\(format.rawValue)")
     }
 

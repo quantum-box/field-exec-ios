@@ -16,10 +16,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Xcode の版を表示
         run: xcodebuild -version
+      # xcode-27 runner の iOS 27.0 シミュレータは固まることがあるので 27.2 を選ぶ
+      # （actions/runner-images#15553）。
       - name: ビルドとテスト（設定ファイルなし・見本の数字で動く）
         run: |
           DEST_ID=$(xcrun simctl list devices available -j \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), key=lambda kv: not kv[0].endswith("iOS-27-2")) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl list devices available | grep -B30 "$DEST_ID" | grep -E "^-- |$DEST_ID" | tail -2
           xcodebuild test \
             -project FieldExec.xcodeproj \
             -scheme FieldExec \

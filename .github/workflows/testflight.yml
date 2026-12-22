@@ -22,7 +22,7 @@ concurrency:
 jobs:
   upload:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
@@ -40,6 +40,9 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Xcode の版を表示
+        run: xcodebuild -version
 
       - name: 設定がそろっているか
         env:
@@ -72,6 +75,16 @@ jobs:
             -archivePath "$RUNNER_TEMP/Field.xcarchive" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO
+
+      # iOS 27 SDK より古いもので作ると App Store Connect が受け付けなくなるので、上げる前に止める。
+      - name: ビルドに使った SDK を確かめる
+        run: |
+          sdk=$(plutil -extract DTSDKName raw "$RUNNER_TEMP/Field.xcarchive/Products/Applications/Field.app/Info.plist")
+          echo "DTSDKName = $sdk"
+          case "$sdk" in
+            iphoneos2[7-9].*|iphoneos[3-9][0-9].*) ;;
+            *) echo "::error::iOS 27 SDK 以降でビルドしてください（いまは $sdk）"; exit 1 ;;
+          esac
 
       # 署名なしのアーカイブには、通知（aps-environment）などの権限が入らない。
       # 書き出しの署名はアーカイブの権限を引き継ぐので、ここで権限だけを付けた仮の署名をしておく。

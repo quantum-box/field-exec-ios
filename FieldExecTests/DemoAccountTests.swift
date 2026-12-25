@@ -65,6 +65,23 @@ struct DemoAccountTests {
         #expect(await store.tokens(for: id) != nil)
     }
 
+    @Test func サインインしたままデモの会社に入っても元のアカウントは残る() async throws {
+        let demo = FakeDemo(tokens: Self.demoTokens(access: "first"))
+        let app = AppModel(config: config, defaults: Self.freshDefaults(), vault: MemoryVault(), demoSignIn: demo)
+        try await app.didSignIn(AccountTests.tokens(sub: "u-own", email: "own@example.com", access: "own"))
+        app.choose(Tenant(id: "t-own", name: "自分の会社", platformId: nil))
+        let own = app.accountId
+
+        await app.signInWithPublicDemo()
+
+        #expect(app.account?.isPublicDemo == true)
+        #expect(app.phase == .choosingTenant)
+        let demoTenant = Tenant(id: "t-demo", name: "デモの会社", platformId: "pf-demo", slug: PublicDemoClient.tenantSlug)
+        app.openPendingTenant(from: [demoTenant])
+        #expect(app.phase == .ready(demoTenant))
+        #expect(app.accounts.contains { $0.id == own })
+    }
+
     // MARK: 道具
 
     private static func demoTokens(access: String) -> TokenSet {

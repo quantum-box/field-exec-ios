@@ -212,6 +212,13 @@ struct AccountMenuButton: View {
                         Task { await app.signIn(adding: true) }
                     }
                     .disabled(app.signingIn)
+                    // サインインしたままの端末でも、打ち合わせでデモの会社を見せられるようにする。
+                    if !app.accounts.contains(where: \.isPublicDemo) {
+                        Button("デモの会社で試す", systemImage: "play.circle") {
+                            Task { await app.signInWithPublicDemo() }
+                        }
+                        .disabled(app.signingIn)
+                    }
                 }
             }
             Section {

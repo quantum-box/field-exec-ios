@@ -60,6 +60,7 @@ enum DashboardCard: Sendable, Hashable {
     case card(ExecutiveCardID)
     case table(DashboardTable)
     case workReport(DashboardWorkReport)
+    case report(DashboardReport)
     case webOnly(id: String, title: String)
 
     var cardID: ExecutiveCardID? {
@@ -72,6 +73,7 @@ enum DashboardCard: Sendable, Hashable {
         case .card(let id): id.rawValue
         case .table(let table): table.id
         case .workReport: "work-report"
+        case .report(let report): report.id
         case .webOnly(let id, _): id
         }
     }
@@ -81,16 +83,19 @@ enum DashboardCard: Sendable, Hashable {
         case .card(let id): id.definition.title
         case .table(let table): table.title
         case .workReport(let report): report.title
+        case .report(let report): report.title
         case .webOnly(_, let title): title
         }
     }
 
     static func layout(_ ids: [String], tables: [DashboardTable] = [],
-                       workReport: DashboardWorkReport = .standard) -> [DashboardCard] {
+                       workReport: DashboardWorkReport = .standard,
+                       reports: [DashboardReport] = []) -> [DashboardCard] {
         var seen = Set<String>()
         return ids.filter { seen.insert($0).inserted }.map { id in
             if let card = ExecutiveCardID(rawValue: id) { return .card(card) }
             if id == "work-report" { return .workReport(workReport) }
+            if let report = reports.first(where: { $0.id == id }) { return .report(report) }
             if let table = (tables + DashboardTable.presets).first(where: { $0.id == id }) {
                 if !table.columns.isEmpty { return .table(table) }
                 return .webOnly(id: id, title: table.title)

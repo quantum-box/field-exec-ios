@@ -193,6 +193,7 @@ struct FieldAPI: Sendable {
             }
             let dashboards: [Dashboard]
         }
+        let reports = DashboardReport.byDashboard(data)
         return try FieldJSON.decode(Raw.self, from: data).dashboards.map {
             ExecutiveDashboard(
                 id: $0.id,
@@ -203,7 +204,8 @@ struct FieldAPI: Sendable {
                         DashboardTable(id: table.id, title: table.title?.nilIfEmpty ?? "店舗別の表",
                                        columns: table.columns ?? [], period: table.period ?? "mtd")
                     },
-                    workReport: $0.workReport ?? .standard
+                    workReport: $0.workReport ?? .standard,
+                    reports: reports[$0.id] ?? []
                 ),
                 hasTables: !($0.tables ?? []).isEmpty,
                 // 知らない値や、まだ送らない API では、いままでどおり毎日・昨日から。

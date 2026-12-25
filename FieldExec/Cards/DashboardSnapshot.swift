@@ -60,8 +60,12 @@ extension ExecutiveCardLoader {
         async let values = load(requested, now: now, dashboardId: dashboard.id)
         async let daily = dayTable(tables, dashboardId: dashboard.id, date: date)
         async let work = workReport(dashboard, day: day)
-        let (cards, dayResult, report) = await (values, daily, work)
-        var sections: [String: DashboardSection] = [:]
+        async let ledgers = reportSections(dashboard.cards.compactMap { card -> DashboardReport? in
+            if case .report(let report) = card { return report }
+            return nil
+        }, date: date)
+        let (cards, dayResult, report, reportTables) = await (values, daily, work, ledgers)
+        var sections = reportTables
         if let report { sections["work-report"] = report }
         for table in tables {
             let isDay = table.period == "day"

@@ -23,7 +23,7 @@ struct ExecutiveCardList: View {
                         .environment(\.cardPeriod, snapshot.map {
                             id.periodLabel(day: $0.businessDate, scoped: !$0.dashboard.siteIds.isEmpty)
                         })
-                case .workReport, .table:
+                case .workReport, .table, .report:
                     if let section = snapshot?.tables[card.key] {
                         DashboardTableCard(section: section, onReport: onReport)
                     } else {

@@ -118,8 +118,12 @@ struct DashboardTableCard: View {
     }
 
     private func alignment(_ index: Int) -> HorizontalAlignment {
-        if let row = section.rows.first, case .text = row.cells[index] { return .leading }
-        return index == 0 ? .leading : .trailing
+        // 値の無い「—」は文字なので、列のどの行も文字のときだけ左にそろえる。
+        let text = !section.rows.isEmpty && section.rows.allSatisfy { row in
+            if case .text = row.cells[index] { return true }
+            return false
+        }
+        return text || index == 0 ? .leading : .trailing
     }
 
     private var indices: Range<Int> {

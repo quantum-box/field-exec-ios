@@ -301,14 +301,17 @@ final class ReportFileModel {
     private let day: ReportDay
     private let source: ReportSource
     private let onDashboardRead: (DashboardSnapshot) -> Void
+    private let onWorkbookOpened: () -> Void
 
     init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared,
-         onDashboardRead: @escaping (DashboardSnapshot) -> Void = { _ in }) {
+         onDashboardRead: @escaping (DashboardSnapshot) -> Void = { _ in },
+         onWorkbookOpened: @escaping () -> Void = {}) {
         self.client = client
         self.day = day
         self.source = source
         self.files = files
         self.onDashboardRead = onDashboardRead
+        self.onWorkbookOpened = onWorkbookOpened
     }
 
     func readPDF() async {
@@ -380,7 +383,9 @@ final class ReportFileModel {
         // 待っている間に片付けていたら、届いたファイルを端末に置かない。
         guard visit == files.visit else { throw CancellationError() }
         guard format.canPreview(data) else { throw ReportProblem.unavailableFile }
-        return try files.save(data, name: "\(Self.fileName(source.name))_\(day.ymd).\(format.rawValue)")
+        let file = try files.save(data, name: "\(Self.fileName(source.name))_\(day.ymd).\(format.rawValue)")
+        if source.workbook != nil { onWorkbookOpened() }
+        return file
     }
 
     /// ファイル名に使えない文字を外す。

@@ -75,6 +75,7 @@ struct DashboardView: View {
         }
         .onChange(of: route) { old, new in
             if case .file = old.last, old.last != new.last { ReportFiles.shared.clear() }
+            if new.isEmpty { Task { await model.refreshAfterWorkbook() } }
         }
         .onChange(of: model.selectedId) { _, id in
             if let id { app.rememberDashboard(id, for: tenant) }

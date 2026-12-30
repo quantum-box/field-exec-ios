@@ -74,8 +74,9 @@ struct DashboardWorkbookTests {
         ]))
     }
 
-    @Test func いつものExcelは読み取った原本をその版に差し替える() async throws {
-        let editor = await editor()
+    @Test(arguments: ["yesterday", "lastMonthEnd"])
+    func いつものExcelは初期表示の日付を変えずに原本を差し替える(openOn: String) async throws {
+        let editor = await editor(list: layout.replacingOccurrences(of: "yesterday", with: openOn))
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".XLSX")
         defer { try? FileManager.default.removeItem(at: file) }
         let bytes = try reportSample(.xlsx)
@@ -100,6 +101,30 @@ struct DashboardWorkbookTests {
         #expect(body["viewerUserIds"] == .array([.string("me"), .string("owner")]))
         #expect(body["cards"] == .array([.string("work-report"), .string("other-card")]))
         #expect(body["reports"] == nil)
+        #expect(body["openOn"] == .string(openOn))
+
+        editor.applyWorkbook(nil)
+        editor.applyWorkbook(proposed)
+        #expect(editor.draft.openOn == openOn)
+        editor.removeCard(0)
+        editor.applyWorkbook(proposed)
+        #expect(editor.draft.openOn == "today")
+    }
+
+    @Test func 日報に初めてひな形を付けたときだけ今日に切り替える() async throws {
+        let editor = await editor(.new)
+        editor.draft.openOn = "lastMonthEnd"
+        let bytes = try reportSample(.xlsx).base64EncodedString()
+        http.bodies[inspectPath] = #"""
+        {"sheets":[{"name":"日報","formulaCount":2}],"bindings":[{"sheet":"日報","cell":"C9","key":"grossSales"}],
+         "warnings":[],"sampleBase64":"\#(bytes)"}
+        """#
+        let workbook = try await WorkbookDraft.inspect(.sample, client: client)
+        editor.applyWorkbook(workbook)
+        #expect(editor.draft.openOn == "today")
+        editor.draft.openOn = "yesterday"
+        editor.applyWorkbook(workbook)
+        #expect(editor.draft.openOn == "yesterday")
     }
 
     @Test func 保存済みのひな形はセルを変えたときだけ版と設定を送る() async throws {
@@ -227,6 +252,73 @@ struct DashboardWorkbookTests {
             ])
         }
         #expect(http.requests.map(\.path) == [FieldAPI.myDashboardsPath, exportPath, FieldAPI.myDashboardsPath, exportPath])
+    }
+
+    @Test(arguments: [ReportFormat.pdf, .xlsx])
+    func ひな形の書類から戻ると表示中の営業日だけ一度読み直す(format: ReportFormat) async throws {
+        let overview = "/v1/erp/work-reports/overview"
+        let now = try #require(FieldDay.date(ymd: "2026-04-02"))
+        let files = ReportFiles(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { files.clear() }
+        http.bodies[FieldAPI.myFeaturesPath] = #"{"features":["executive-dashboard"]}"#
+        http.bodies[FieldAPI.myDashboardsPath] = layout
+        http.bodies[overview] = #"""
+        {"days":[{"siteId":"a","siteName":"本店","businessDate":"2026-04-01","indicator":"confirmed",
+          "report":{"netSalesMinor":14900,"customerCount":20}}]}
+        """#
+        let features = FeaturesModel(http: http, tenant: tenant, onSessionExpired: {})
+        await features.refresh()
+        let dashboard = DashboardModel(client: client, features: features)
+        await dashboard.read(now: now)
+        let source = try #require(dashboard.selected)
+        let day = ReportDay(ymd: "2026-04-01", sales: nil)
+        #expect(dashboard.displayDate == day.ymd)
+        #expect(dashboard.current?.tables["work-report"]?.rows.first?.cells[2] == .amount(14900))
+        http.bodies[overview] = http.bodies[overview]?.replacingOccurrences(of: "14900", with: "0")
+
+        func preview(_ day: ReportDay, valid: Bool = true) async throws {
+            let file = dashboard.reportFile(day: day, source: source, files: files)
+            http.setFile(valid ? try reportSample(format) : Data(), path: exportPath)
+            if format == .pdf {
+                await file.readPDF()
+                if valid {
+                    guard case .ready = file.pdf else { Issue.record("PDFを開けません"); return }
+                    http.setFile(try reportSample(.xlsx), path: exportPath)
+                    await file.openExcel()
+                    #expect(file.excel != nil)
+                } else {
+                    #expect(file.pdf == .problem(.unavailableFile))
+                }
+            } else {
+                await file.openExcel()
+                #expect((file.excel != nil) == valid)
+            }
+        }
+
+        try await preview(source.today(now: now))
+        await dashboard.refreshAfterWorkbook(now: now)
+        try await preview(day, valid: false)
+        await dashboard.refreshAfterWorkbook(now: now)
+        try await preview(day)
+        await dashboard.read(now: now, force: false)
+        #expect(http.requests.filter { $0.path == overview }.count == 1)
+        #expect(dashboard.current?.tables["work-report"]?.rows.first?.cells[2] == .amount(14900))
+        await dashboard.refreshAfterWorkbook(now: now)
+        await dashboard.refreshAfterWorkbook(now: now)
+        #expect(dashboard.current?.tables["work-report"]?.rows.first?.cells[2] == .amount(0))
+        #expect(http.requests.filter { $0.path == overview }.count == 2)
+        #expect(http.requests.last?.query.first?.value == day.ymd)
+
+        try await preview(day)
+        await dashboard.read(now: now)
+        await dashboard.refreshAfterWorkbook(now: now)
+        #expect(http.requests.filter { $0.path == overview }.count == 3)
+
+        try await preview(day)
+        http.bodies[FieldAPI.myDashboardsPath] = layout.replacingOccurrences(of: "r1", with: "r2")
+        await features.refresh()
+        await dashboard.refreshAfterWorkbook(now: now)
+        #expect(http.requests.filter { $0.path == overview }.count == 3)
     }
 
     @Test func 共有の変更と権限不足では別の形式に切り替えない() async throws {

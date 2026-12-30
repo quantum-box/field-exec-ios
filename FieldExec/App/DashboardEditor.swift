@@ -149,11 +149,14 @@ final class DashboardEditor {
     func applyWorkbook(_ next: WorkbookDraft?) {
         guard workbookEnabled else { return }
         if let next, case .upload = next.source {
-            if !draft.cards.contains("work-report") {
+            let addingCard = !draft.cards.contains("work-report")
+            if addingCard {
                 draft.cards.append("work-report")
                 draft.workReport = .standard
             }
-            draft.openOn = "today"
+            if addingCard || (workbook == nil && original?.workbook == nil) {
+                draft.openOn = "today"
+            }
         }
         workbook = next
         failure = nil

@@ -10,6 +10,7 @@ final class DashboardModel {
     private(set) var snapshot: DashboardSnapshot?
     private(set) var today = FieldDay.ymd(Date())
     private var request = 0
+    private var exportedWorkbook: (source: ReportSource, date: String)?
 
     init(client: FeatureClient, features: FeaturesModel, selectedId: String? = nil) {
         self.client = client
@@ -54,11 +55,13 @@ final class DashboardModel {
     }
 
     func read(now: Date = Date(), force: Bool = true) async {
+        today = FieldDay.ymd(now)
+        // 復帰時にキャッシュを使うだけなら、進行中の書類からの読み直しを無効にしない。
+        if !force, let current, now.timeIntervalSince(current.readAt) < 300 { return }
         request += 1
         let requested = request
-        today = FieldDay.ymd(now)
+        exportedWorkbook = nil
         guard let dashboard = selected?.dashboard else { snapshot = nil; return }
-        if !force, let current, now.timeIntervalSince(current.readAt) < 300 { return }
         let next = await DashboardSnapshot.read(dashboard, day: dashboard.openOn.businessDate(now: now),
                                                 http: client.http, tenant: client.tenant, now: now)
         guard !Task.isCancelled, request == requested, dashboard == selected?.dashboard else { return }
@@ -72,8 +75,21 @@ final class DashboardModel {
                   latest.businessDate == displayDate else { return }
             // ファイルを開く前に始めた画面の読み込みで上書きさせない。
             request += 1
+            exportedWorkbook = nil
             snapshot = latest
+        } onWorkbookOpened: { [weak self] in
+            guard let self, source == selected, day.ymd == displayDate else { return }
+            exportedWorkbook = (source, day.ymd)
         }
+    }
+
+    /// ひな形はサーバーで集計する。PDF と Excel の両方を開いても、画面に戻るときに 1 回だけ読む。
+    func refreshAfterWorkbook(now: Date = Date()) async {
+        guard let exported = exportedWorkbook else { return }
+        exportedWorkbook = nil
+        guard exported.source == selected, exported.date == displayDate,
+              exported.date == FieldDay.ymd(exported.source.openOn.businessDate(now: now)) else { return }
+        await read(now: now)
     }
 
     /// 通知は旧レポートの許可があれば従来どおり日次 PL へ、それ以外は共有範囲のまま開く。

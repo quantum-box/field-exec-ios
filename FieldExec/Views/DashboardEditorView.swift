@@ -3,6 +3,8 @@ import SwiftUI
 struct DashboardEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: DashboardEditor
+    @State private var removingReport = false
+    @State private var showFailure = false
     let onSave: (String) -> Void
 
     init(target: DashboardEditorTarget, client: FeatureClient, email: String?, onSave: @escaping (String) -> Void) {
@@ -29,13 +31,26 @@ struct DashboardEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        Task { if let id = await model.save() { onSave(id) } }
+                        Task {
+                            if let id = await model.save() { onSave(id) }
+                            else { showFailure = model.failure != nil }
+                        }
                     }
-                    .disabled(!model.loaded || model.saving || model.draft.problem != nil)
+                    .disabled(!model.loaded || model.saving || model.problem != nil)
                 }
             }
         }
         .interactiveDismissDisabled(model.saving)
+        .alert("保存できませんでした", isPresented: $showFailure) {} message: {
+            Text(model.failure ?? "")
+        }
+        .confirmationDialog("日報のカードとExcelのひな形を外しますか？", isPresented: $removingReport, titleVisibility: .visible) {
+            Button("カードとひな形を外す", role: .destructive) {
+                if let index = model.draft.cards.firstIndex(of: "work-report") { model.removeCard(index) }
+            }
+        } message: {
+            Text("ダッシュボードを保存すると、ひな形とセルの設定が削除されます。日報の数字は残ります。")
+        }
         .task { if !model.loaded { await model.load() } }
     }
 
@@ -54,6 +69,23 @@ struct DashboardEditorView: View {
                     Text("月末のみ").tag("monthEnd")
                 }
             }
+            if model.workbookEnabled {
+                Section {
+                    NavigationLink {
+                        DashboardWorkbookView(model: model)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("日報のExcelひな形", systemImage: "tablecells")
+                            if let workbook = model.workbook {
+                                Text("\(workbook.name) ・ 入力先\(workbook.rows.count)個")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("いつものExcelを選ぶか、見本を試せます。登録すると、日報の数字を入れたExcelとPDFを開けます。")
+                }
+            }
             Section {
                 ForEach(Array(model.draft.layout.enumerated()), id: \.element.key) { index, card in
                     HStack {
@@ -63,7 +95,8 @@ struct DashboardEditorView: View {
                             model.draft.cards.swapAt(index, $0)
                         }
                         Button {
-                            model.draft.remove(index)
+                            if card.key == "work-report", model.workbook != nil { removingReport = true }
+                            else { model.removeCard(index) }
                         } label: {
                             Image(systemName: "minus.circle").foregroundStyle(.red)
                         }
@@ -76,13 +109,15 @@ struct DashboardEditorView: View {
                     NavigationLink {
                         DashboardTemplateView(model: model)
                     } label: {
-                        Label("ふだんの表から作る", systemImage: "doc.text")
+                        Label(model.workbookEnabled ? "表の見出しからカードを作る" : "ふだんの表から作る", systemImage: "doc.text")
                     }
                 }
             } header: {
                 Text("カード　\(model.draft.cards.count) / 12")
             } footer: {
-                Text("この順に画面とPDF・Excelに並びます。日報と自分で作った表は名前をタップすると列を変更できます。")
+                Text(model.workbook == nil
+                     ? "この順に画面とPDF・Excelに並びます。日報と自分で作った表は名前をタップすると列を変更できます。"
+                     : "画面にはこの順に並びます。日報のPDF・Excelは、ひな形の書式とセルの設定を使います。")
             }
             Section {
                 NavigationLink {
@@ -99,13 +134,13 @@ struct DashboardEditorView: View {
                 Text("共有")
             } footer: {
                 if case .duplicate = model.target {
-                    Text("元のダッシュボードの共有相手は引き継ぎません。")
+                    Text(model.workbookEnabled ? "共有相手とExcelのひな形は引き継ぎません。" : "元のダッシュボードの共有相手は引き継ぎません。")
                 }
                 Text(model.draft.viewerUserIds.isEmpty
                      ? "見る人を選ぶまで共有されません。"
                      : "数字は見る人の権限で読みます。店舗の選択は日報と店舗別の数字に適用されます。")
             }
-            if let message = model.draft.problem ?? model.failure {
+            if let message = model.problem {
                 Text(message).foregroundStyle(.red)
             }
         }

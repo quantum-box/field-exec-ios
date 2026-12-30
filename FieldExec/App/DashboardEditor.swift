@@ -28,6 +28,7 @@ struct DashboardDraft: Codable, Equatable, Sendable {
     var openOn = "today"
     var reportDates = "daily"
     var workReport: DashboardWorkReport? = .standard
+    var workbook: DashboardWorkbook?
 
     var layout: [DashboardCard] {
         DashboardCard.layout(cards, tables: tables, workReport: workReport ?? .standard)
@@ -69,6 +70,7 @@ struct DashboardDraft: Codable, Equatable, Sendable {
         var copy = self
         copy.id = nil
         copy.viewerUserIds = []
+        copy.workbook = nil
         let suffix = "（コピー）"
         while copy.name.unicodeScalars.count + suffix.unicodeScalars.count > 40 {
             copy.name.removeLast()
@@ -121,7 +123,16 @@ final class DashboardEditor {
         let id: String
         let name: String
     }
-    private struct List: Decodable { let dashboards: [DashboardDraft] }
+    private struct List: Decodable {
+        let dashboards: [DashboardDraft]
+        let workbookEnabled: Bool?
+
+        func record(_ id: String) throws -> DashboardDraft {
+            guard var record = dashboards.first(where: { $0.id == id }) else { throw FieldAPIError.http(404) }
+            if workbookEnabled != true { record.workbook = nil }
+            return record
+        }
+    }
     private struct Members: Decodable { let users: [Member] }
     private struct Sites: Decodable { let sites: [Site] }
 
@@ -130,6 +141,28 @@ final class DashboardEditor {
     let email: String?
     var draft = DashboardDraft()
     private(set) var original: DashboardDraft?
+    private(set) var workbookEnabled = false
+    private(set) var workbook: WorkbookDraft?
+
+    var problem: String? { draft.problem ?? workbook?.problem(siteIds: draft.siteIds) }
+
+    func applyWorkbook(_ next: WorkbookDraft?) {
+        guard workbookEnabled else { return }
+        if let next, case .upload = next.source {
+            if !draft.cards.contains("work-report") {
+                draft.cards.append("work-report")
+                draft.workReport = .standard
+            }
+            draft.openOn = "today"
+        }
+        workbook = next
+        failure = nil
+    }
+
+    func removeCard(_ index: Int) {
+        if draft.cards[index] == "work-report" { workbook = nil }
+        draft.remove(index)
+    }
     private(set) var members: [Member] = []
     private(set) var sites: [Site]?
     private(set) var loaded = false
@@ -142,21 +175,22 @@ final class DashboardEditor {
         self.email = email
     }
 
-    private func saved(_ id: String) async throws -> DashboardDraft {
-        let list = try await client.get(List.self, FieldAPI.adminDashboardsPath)
-        guard let record = list.dashboards.first(where: { $0.id == id }) else { throw FieldAPIError.http(404) }
-        return record
+    private func saved() async throws -> List {
+        try await client.get(List.self, FieldAPI.adminDashboardsPath)
     }
 
     func load() async {
         failure = nil
         do {
+            let admin = try await saved()
+            workbookEnabled = admin.workbookEnabled == true && !(client.http is DemoFieldHTTP)
             switch target {
             case .new: break
-            case .duplicate(let id): draft = try await saved(id).duplicate()
+            case .duplicate(let id): draft = try admin.record(id).duplicate()
             case .edit(let id):
-                draft = try await saved(id)
+                draft = try admin.record(id)
                 original = draft
+                workbook = draft.workbook.map(WorkbookDraft.init(saved:))
             }
             let list = try await client.get(Members.self, "/v1/field/iam/users")
             members = list.users.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
@@ -174,7 +208,7 @@ final class DashboardEditor {
     }
 
     func save() async -> String? {
-        guard loaded, !saving, draft.problem == nil else { return nil }
+        guard loaded, !saving, problem == nil else { return nil }
         saving = true
         failure = nil
         defer { saving = false }
@@ -186,24 +220,26 @@ final class DashboardEditor {
                 method = "POST"
                 path = FieldAPI.adminDashboardsPath
             case .edit(let id):
-                guard try await saved(id) == original else {
+                guard try await saved().record(id) == original else {
                     failure = "ほかの人が設定を更新しました。編集画面を開き直してください。"
                     return nil
                 }
                 method = "PUT"
                 path = FieldAPI.adminDashboardsPath + "/" + id
             }
-            var input = draft
-            input.name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            input.id = nil
-            input.workReport = input.cards.contains("work-report") ? input.workReport ?? .standard : nil
-            let data = try await client.send(method, path, body: input)
+            let input = DashboardSave(draft: draft, workbook: workbook)
+            let data = try await client.send(method, path, body: input,
+                                             showsValidationErrors: workbook != nil || draft.workbook != nil)
             struct Saved: Decodable { let id: String }
             return try FieldJSON.decode(Saved.self, from: data).id
         } catch FieldAPIError.unauthorized {
             client.onSessionExpired()
+        } catch let error as FieldValidationError {
+            failure = error.message
         } catch FieldAPIError.forbidden {
-            failure = "ダッシュボードを管理する権限がありません。"
+            failure = workbook != nil || draft.workbook != nil
+                ? "ダッシュボードを管理する権限またはひな形の利用設定を確認してください。"
+                : "ダッシュボードを管理する権限がありません。"
         } catch {
             failure = "保存できませんでした。設定と通信状態を確認してください。"
         }

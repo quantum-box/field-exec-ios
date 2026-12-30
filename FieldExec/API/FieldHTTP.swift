@@ -15,6 +15,26 @@ struct FieldRequest: Sendable, Equatable {
     var accept = "application/json"
     var contentType = "application/json"
     var timeout: TimeInterval = 20
+    var showsValidationErrors = false
+
+    func checked(_ data: Data, status: Int) throws -> Data {
+        switch status {
+        case 200..<300: return data
+        case 401: throw FieldAPIError.unauthorized
+        case 403: throw FieldAPIError.forbidden
+        default:
+            if showsValidationErrors, [400, 409, 422].contains(status),
+               let reason = try? JSONDecoder().decode(FieldValidationError.self, from: data),
+               !reason.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reason.message.count <= 500 {
+                throw reason
+            }
+            throw FieldAPIError.http(status)
+        }
+    }
+}
+
+struct FieldValidationError: Error, Decodable, Equatable {
+    let message: String
 }
 
 enum FieldAPIError: Error, Equatable {
@@ -81,11 +101,6 @@ struct LiveFieldHTTP: FieldHTTP {
         } catch {
             throw FieldAPIError.network
         }
-        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
-        case 200..<300: return data
-        case 401: throw FieldAPIError.unauthorized
-        case 403: throw FieldAPIError.forbidden
-        case let status: throw FieldAPIError.http(status)
-        }
+        return try request.checked(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 }

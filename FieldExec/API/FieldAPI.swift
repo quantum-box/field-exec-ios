@@ -48,6 +48,7 @@ struct ExecutiveDashboard: Sendable, Hashable, Identifiable {
     /// レポートの一覧を開いたときの日。管理者が決める。
     var openOn: ReportOpenOn = .yesterday
     var siteIds: [String] = []
+    var workbook: DashboardWorkbook.Reference?
 }
 
 /// レポートの一覧に並べる日。毎日か、締めた月の月末だけか。
@@ -181,6 +182,7 @@ struct FieldAPI: Sendable {
                 let cards: [String]
                 let siteIds: [String]?
                 let workReport: DashboardWorkReport?
+                let workbook: DashboardWorkbook.Reference?
                 struct Table: Decodable {
                     let columns: [DashboardColumn]?
                     let period: String?
@@ -192,9 +194,11 @@ struct FieldAPI: Sendable {
                 let openOn: String?
             }
             let dashboards: [Dashboard]
+            let workbookEnabled: Bool?
         }
         let reports = DashboardReport.byDashboard(data)
-        return try FieldJSON.decode(Raw.self, from: data).dashboards.map {
+        let list = try FieldJSON.decode(Raw.self, from: data)
+        return list.dashboards.map {
             ExecutiveDashboard(
                 id: $0.id,
                 name: $0.name,
@@ -211,7 +215,8 @@ struct FieldAPI: Sendable {
                 // 知らない値や、まだ送らない API では、いままでどおり毎日・昨日から。
                 reportDates: $0.reportDates.flatMap(ReportDates.init(rawValue:)) ?? .daily,
                 openOn: $0.openOn.flatMap(ReportOpenOn.init(rawValue:)) ?? .yesterday,
-                siteIds: $0.siteIds ?? []
+                siteIds: $0.siteIds ?? [],
+                workbook: list.workbookEnabled == true && $0.cards.contains("work-report") ? $0.workbook : nil
             )
         }
     }

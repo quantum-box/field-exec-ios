@@ -103,19 +103,30 @@ struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
     var openOn: ReportOpenOn = .yesterday
     /// 共有された配置。旧レポートだけが許可されていれば、従来どおりサーバーが表だけを書き出す。
     var layout: ExecutiveDashboard?
-    var tablesOnly = false
-    var dashboard: ExecutiveDashboard? { tablesOnly ? nil : layout }
+    enum Output: Sendable { case primary, allCards, tables }
+    var output: Output = .primary
+    var dashboard: ExecutiveDashboard? { output == .tables ? nil : layout }
+    var workbook: DashboardWorkbook.Reference? { output == .primary ? dashboard?.workbook : nil }
+
+    var allCards: Self {
+        var source = self
+        source.output = .allCards
+        return source
+    }
 
     var tableSource: Self {
         var source = self
-        source.tablesOnly = true
+        source.output = .tables
         return source
     }
 
     func isAvailable(in sources: [ReportSource]) -> Bool {
         if sources.contains(self) { return true }
+        if output == .allCards {
+            return sources.contains { $0.workbook != nil && $0.allCards == self }
+        }
         // 表だけの経路も元の店舗・列・共有設定と比較する。全店の PL があるときだけ許可される。
-        return tablesOnly && sources.contains(.whole) &&
+        return output == .tables && sources.contains(.whole) &&
             sources.contains { $0.layout?.hasTables == true && $0.tableSource == self }
     }
 
@@ -132,7 +143,7 @@ struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
         let shared: [ReportSource] = dashboards.compactMap { dashboard in
             guard access.cards || (access.reports && dashboard.hasTables) else { return nil }
             return ReportSource(dashboardId: dashboard.id, name: dashboard.name, dates: dashboard.reportDates,
-                                openOn: dashboard.openOn, layout: dashboard, tablesOnly: !access.cards)
+                                openOn: dashboard.openOn, layout: dashboard, output: access.cards ? .primary : .tables)
         }
         return shared + (access.reports ? [.whole] : [])
     }
@@ -144,6 +155,7 @@ struct ReportSource: Equatable, Hashable, Identifiable, Sendable {
 
 enum ReportProblem: Error, Equatable, Sendable {
     case unavailableFile
+    case workbook(String)
     case changed
     case forbidden
     case noStores
@@ -151,12 +163,14 @@ enum ReportProblem: Error, Equatable, Sendable {
 
     init(_ error: Error) {
         if let problem = error as? Self { self = problem }
+        else if let reason = error as? FieldValidationError { self = .workbook(reason.message) }
         else { self = error as? FieldAPIError == .forbidden ? .forbidden : .failed }
     }
 
     var message: String {
         switch self {
         case .unavailableFile: "ファイルを開けませんでした。もう一度読み込んでください。"
+        case .workbook(let message): message
         case .changed: "共有設定が変わりました。ダッシュボードに戻り、下に引いて読み直してください。"
         case .forbidden: "この報告を見る権限がありません。管理者に閲覧範囲を確認してください。"
         case .noStores: "お店がまだ登録されていません。登録すると、ここに店舗別の日次PLが並びます。"
@@ -287,14 +301,17 @@ final class ReportFileModel {
     private let day: ReportDay
     private let source: ReportSource
     private let onDashboardRead: (DashboardSnapshot) -> Void
+    private let onWorkbookOpened: () -> Void
 
     init(client: FeatureClient, day: ReportDay, source: ReportSource = .whole, files: ReportFiles = .shared,
-         onDashboardRead: @escaping (DashboardSnapshot) -> Void = { _ in }) {
+         onDashboardRead: @escaping (DashboardSnapshot) -> Void = { _ in },
+         onWorkbookOpened: @escaping () -> Void = {}) {
         self.client = client
         self.day = day
         self.source = source
         self.files = files
         self.onDashboardRead = onDashboardRead
+        self.onWorkbookOpened = onWorkbookOpened
     }
 
     func readPDF() async {
@@ -338,14 +355,25 @@ final class ReportFileModel {
             guard shared.contains(dashboard) else { throw ReportProblem.changed }
             try Task.checkCancellation()
             guard visit == files.visit else { throw CancellationError() }
-            // 「昨日まで」を表示中でも、タップした報告の日付・店舗で読み直す。
-            let snapshot = await DashboardSnapshot.read(dashboard, day: date, http: client.http, tenant: client.tenant)
-            try Task.checkCancellation()
-            guard visit == files.visit else { throw CancellationError() }
-            onDashboardRead(snapshot)
-            try snapshot.checkForExport()
-            data = try await client.send("POST", DashboardDocument.path,
-                                         body: snapshot.document(format: format), accept: "*/*")
+            if let workbook = source.workbook {
+                let input = WorkbookExport(dashboardId: dashboard.id, revision: workbook.revision,
+                                           businessDate: day.ymd, format: format.rawValue, siteIds: dashboard.siteIds)
+                do {
+                    data = try await client.send("POST", DashboardWorkbook.path + "/export", body: input,
+                                                 accept: "*/*", showsValidationErrors: true)
+                } catch FieldAPIError.http(404), FieldAPIError.http(409) {
+                    throw ReportProblem.changed
+                }
+            } else {
+                // 「昨日まで」を表示中でも、タップした報告の日付・店舗で読み直す。
+                let snapshot = await DashboardSnapshot.read(dashboard, day: date, http: client.http, tenant: client.tenant)
+                try Task.checkCancellation()
+                guard visit == files.visit else { throw CancellationError() }
+                onDashboardRead(snapshot)
+                try snapshot.checkForExport()
+                data = try await client.send("POST", DashboardDocument.path,
+                                             body: snapshot.document(format: format), accept: "*/*")
+            }
         } else {
             data = try await client.file(ReportsModel.path, [
                 ("businessDate", day.ymd), ("format", format.rawValue),
@@ -355,7 +383,9 @@ final class ReportFileModel {
         // 待っている間に片付けていたら、届いたファイルを端末に置かない。
         guard visit == files.visit else { throw CancellationError() }
         guard format.canPreview(data) else { throw ReportProblem.unavailableFile }
-        return try files.save(data, name: "\(Self.fileName(source.name))_\(day.ymd).\(format.rawValue)")
+        let file = try files.save(data, name: "\(Self.fileName(source.name))_\(day.ymd).\(format.rawValue)")
+        if source.workbook != nil { onWorkbookOpened() }
+        return file
     }
 
     /// ファイル名に使えない文字を外す。

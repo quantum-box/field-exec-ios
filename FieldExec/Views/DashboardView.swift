@@ -75,6 +75,7 @@ struct DashboardView: View {
         }
         .onChange(of: route) { old, new in
             if case .file = old.last, old.last != new.last { ReportFiles.shared.clear() }
+            if new.isEmpty { Task { await model.refreshAfterWorkbook() } }
         }
         .onChange(of: model.selectedId) { _, id in
             if let id { app.rememberDashboard(id, for: tenant) }
@@ -112,6 +113,22 @@ struct DashboardView: View {
         }
     }
 
+    private func allCardsMenu(_ source: ReportSource) -> some View {
+        Menu {
+            Button("今日のPDF", systemImage: "doc.richtext") {
+                route.append(.file(source, source.today(), .pdf))
+            }
+            Button("今日のExcel", systemImage: "tablecells") {
+                route.append(.file(source, source.today(), .xlsx))
+            }
+            Button("過去の報告", systemImage: "calendar") { route.append(.days(source)) }
+        } label: {
+            Label("ダッシュボード全体を書き出す", systemImage: "square.and.arrow.up")
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -119,12 +136,15 @@ struct DashboardView: View {
                     if model.sources.count > 1 {
                         DashboardTabs(sources: model.sources, selectedId: source.id) { model.selectedId = $0 }
                     }
-                    TodayReportActions(today: model.today) { format in
+                    TodayReportActions(today: model.today, workbookName: source.workbook?.name) { format in
                         route.append(.file(source, source.today(), format))
                     } history: {
                         route.append(.days(source))
                     }
                     if let dashboard = source.dashboard {
+                        if source.workbook != nil, dashboard.cards.count > 1 {
+                            allCardsMenu(source.allCards)
+                        }
                         let day = Text("表示中の営業日　\(model.displayDate)")
                         let time = Text(model.current.map { Formatters.readAt($0.readAt, timeZone: FieldDay.timeZone) } ?? "読み込み中…")
                         ViewThatFits(in: .horizontal) {
@@ -187,6 +207,7 @@ struct DashboardView: View {
 
 struct TodayReportActions: View {
     let today: String
+    var workbookName: String?
     let open: (ReportFormat) -> Void
     let history: () -> Void
 
@@ -209,6 +230,12 @@ struct TodayReportActions: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let workbookName {
+                Label(workbookName, systemImage: "doc.text")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { formats }
                 VStack(spacing: 12) { formats }
@@ -236,18 +263,20 @@ struct TodayReportActions: View {
                 .frame(maxWidth: .infinity, minHeight: 34)
         }
         .buttonStyle(.borderedProminent)
-        .accessibilityLabel("今日の報告をPDFで見る")
+        .accessibilityLabel("\(title)をPDFで見る")
         Button { open(.xlsx) } label: {
             Label("Excel", systemImage: "tablecells")
                 .fixedSize()
                 .frame(maxWidth: .infinity, minHeight: 34)
         }
         .buttonStyle(.bordered)
-        .accessibilityLabel("今日の報告をExcelで見る")
+        .accessibilityLabel("\(title)をExcelで見る")
     }
 
+    private var title: String { workbookName == nil ? "今日の報告" : "今日の日報" }
+
     @ViewBuilder private var heading: some View {
-        Text("今日の報告").font(.headline)
+        Text(title).font(.headline)
         Text(FieldDay.date(ymd: today).map(FieldDay.label) ?? today)
             .font(.subheadline).foregroundStyle(.secondary)
     }

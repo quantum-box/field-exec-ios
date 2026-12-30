@@ -13,7 +13,7 @@ struct DashboardTemplate: Decodable, Sendable {
     enum FileError: Error { case tooLarge, unreadable }
 
     static func read(_ file: URL, client: FeatureClient) async throws -> Self {
-        let data = try await contents(file)
+        let data = try await contents(file, limit: limit)
         try Task.checkCancellation()
         let response = try await client.http.send(FieldRequest(
             method: "POST", path: path, tenant: client.tenant, body: data,
@@ -22,7 +22,7 @@ struct DashboardTemplate: Decodable, Sendable {
         return try FieldJSON.decode(Self.self, from: response)
     }
 
-    private static func contents(_ url: URL) async throws -> Data {
+    static func contents(_ url: URL, limit: Int) async throws -> Data {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         guard url.isFileURL, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
